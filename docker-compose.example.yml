@@ -1,7 +1,7 @@
 services:
   strmsync:
     build:
-      context: ./src
+      context: .
       dockerfile: Dockerfile
     image: strmsync:local
     container_name: strmsync

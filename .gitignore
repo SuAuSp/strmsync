@@ -13,6 +13,9 @@ __pycache__/
 *.db-shm
 *.db-wal
 *.log
+/.env
+/data/
+/backups/
 /settings.yaml
 /settings.preview.yaml
 /docker-compose.yml

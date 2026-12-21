@@ -13,6 +13,9 @@ dist
 *.egg-info
 tests
 docs
+data
+backups
+.env
 demo_playground
 pytest-of-*
 *.db

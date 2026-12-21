@@ -7,11 +7,11 @@
 登录目标服务器后创建目录并拉取代码：
 
 ```bash
-mkdir -p /opt/docker/strmsync/data /opt/docker/strmsync/backups
+git clone https://github.com/SuAuSp/strmsync.git /opt/docker/strmsync
 cd /opt/docker/strmsync
-git clone https://github.com/SuAuSp/strmsync.git src
-cp src/docker-compose.example.yml ./docker-compose.yml
-cp src/settings.example.yaml ./settings.yaml
+mkdir -p data backups
+cp docker-compose.example.yml docker-compose.yml
+cp settings.example.yaml settings.yaml
 ```
 
 查看 Nginx Proxy Manager 所在的 Docker 网络名，并写入 `.env`：
@@ -91,8 +91,8 @@ proxy_read_timeout 3600s;
 
 - **更新升级**：
   ```bash
-  cd /opt/docker/strmsync/src && git pull
-  cd /opt/docker/strmsync && docker compose up -d --build
+  cd /opt/docker/strmsync
+  git pull && docker compose up -d --build
   ```
 - **忘记密码重置**：
   ```bash
