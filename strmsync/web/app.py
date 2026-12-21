@@ -166,7 +166,7 @@ def create_app(
         request.state.auth_mutable = auth.mutable
         request.state.must_change_password = auth.must_change_password
 
-        if path in {"/health", "/login", "/logout"} or path.startswith("/static/"):
+        if path in {"/health", "/login", "/logout", "/favicon.ico"} or path.startswith("/static/"):
             return await call_next(request)
         if user is not None:
             if auth.must_change_password and path != "/account/password":

@@ -72,6 +72,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monos
   letter-spacing: -0.02em;
   text-decoration: none;
 }
+.brand-logo { display: block; flex-shrink: 0; border-radius: 7px; }
 .brand-mark {
   width: 26px;
   height: 26px;
@@ -119,6 +120,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monos
   box-shadow: var(--shadow);
 }
 .login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.login-brand .brand-logo { border-radius: 9px; }
 .login-brand .brand-mark { width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0; }
 .login-brand h1 { margin: 0 0 2px; font-size: 18px; font-weight: 650; letter-spacing: -0.02em; }
 .login-brand p { font-size: 12.5px; margin: 0; }
