@@ -1,0 +1,15 @@
+<div class="sidebar-header">
+  <span class="sidebar-title">任务列表</span>
+  <span class="sidebar-count">{{ sidebar_tasks|length }}</span>
+</div>
+<nav class="sidebar-list" aria-label="任务切换">
+  {% for item in sidebar_tasks %}
+  {% set is_scanning = item.latest_run and item.latest_run.status.value == 'running' %}
+  {% set is_running = item.schedule and item.schedule.enabled %}
+  <a href="/tasks/{{ item.task.id }}" class="sidebar-task{% if item.task.id == current_task_id %} active{% endif %}"{% if item.task.id == current_task_id %} aria-current="page"{% endif %}>
+    <span class="sidebar-dot {% if is_scanning %}dot-active{% elif is_running %}dot-running{% else %}dot-paused{% endif %}" aria-hidden="true"></span>
+    <span class="sidebar-task-name" title="{{ item.task.config.task_key }}">{{ item.task.config.task_key }}</span>
+    <span class="sidebar-task-meta">{{ item.managed_target_count }}</span>
+  </a>
+  {% endfor %}
+</nav>

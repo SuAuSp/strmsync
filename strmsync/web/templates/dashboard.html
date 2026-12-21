@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}任务总览 · StrmSync{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>任务总览</h1>
+    <p>集中查看与调度所有剧集的 STRM 同步状态。</p>
+  </div>
+  <a class="primary-action" href="/tasks/new">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    <span>创建任务</span>
+  </a>
+</div>
+{% if overviews %}
+<section class="overview-summary" aria-label="全局统计">
+  <div class="stat-pill"><span>全部任务</span><strong>{{ stats.total }}</strong></div>
+  <div class="stat-pill stat-running"><span>运行中</span><strong>{{ stats.running }}</strong></div>
+  <div class="stat-pill"><span>已暂停</span><strong>{{ stats.paused }}</strong></div>
+  <div class="stat-pill {% if stats.issues %}stat-danger{% endif %}"><span>异常 / 冲突</span><strong>{{ stats.issues }}</strong></div>
+  <div class="stat-pill"><span>已管理目标</span><strong>{{ stats.targets }}</strong></div>
+</section>
+<section class="dashboard-surface">
+  <div class="dashboard-toolbar" id="dashboard-toolbar">
+    <div class="search-box">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input id="task-search" type="search" placeholder="搜索任务标识或目录路径…" aria-label="搜索任务">
+    </div>
+    <div class="toolbar-controls">
+      <div class="segmented" role="group" aria-label="按状态筛选">
+        <button type="button" class="active" data-filter="all">全部</button>
+        <button type="button" data-filter="running">运行中</button>
+        <button type="button" data-filter="paused">已暂停</button>
+        <button type="button" data-filter="issue">异常</button>
+      </div>
+      <div class="segmented" role="group" aria-label="切换视图">
+        <button type="button" class="active" data-view-mode="cards" aria-pressed="true" title="卡片视图">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          <span>卡片</span>
+        </button>
+        <button type="button" data-view-mode="table" aria-pressed="false" title="表格视图">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>表格</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="dashboard-body" id="task-cards-wrap">
+    <div class="task-grid" id="task-grid">
+      {% for item in overviews %}
+      {% set is_scanning = item.latest_run and item.latest_run.status.value == 'running' %}
+      {% set is_running = item.schedule and item.schedule.enabled %}
+      {% set has_issue = item.latest_run and item.latest_run.status.value in ['failed', 'conflict'] %}
+      {% set search_text = (item.task.config.task_key ~ ' ' ~ item.task.config.source_root ~ ' ' ~ item.task.config.destination_root)|lower %}
+      <article class="task-card" data-task-card data-card-href="/tasks/{{ item.task.id }}" data-search="{{ search_text }}" data-state="{{ 'running' if is_running else 'paused' }}" data-issue="{{ 'true' if has_issue else 'false' }}">
+        <div class="task-card-heading">
+          <div class="task-card-title">
+            <span class="sidebar-dot {% if is_scanning %}dot-active{% elif is_running %}dot-running{% else %}dot-paused{% endif %}" aria-hidden="true"></span>
+            <h2><a href="/tasks/{{ item.task.id }}">{{ item.task.config.task_key }}</a></h2>
+            <code>#{{ item.task.id }}</code>
+          </div>
+          {% if is_scanning %}<span class="state active">扫描中</span>{% elif is_running %}<span class="state running">运行中</span>{% else %}<span class="state paused">已暂停</span>{% endif %}
+        </div>
+        <div class="task-path-line" title="{{ item.task.config.source_root }}">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span>{{ item.task.config.source_root }}</span>
+        </div>
+        <dl class="metrics metrics-compact">
+          <div><dt>已管理目标</dt><dd>{{ item.managed_target_count }}</dd></div>
+          <div><dt>同步间隔</dt><dd>{% if item.schedule %}{{ item.schedule.interval_seconds }}s{% else %}未设置{% endif %}</dd></div>
+          <div><dt>最近结果</dt><dd>{% if item.latest_run %}<span class="state {{ item.latest_run.status.value|run_status_tone }}" data-status="{{ item.latest_run.status.value }}">{{ item.latest_run.status.value|run_status_label }}</span>{% else %}未运行{% endif %}</dd></div>
+          <div class="metric-wide"><dt>最近扫描</dt><dd>{% if item.latest_run %}<time datetime="{{ item.latest_run.started_at|iso_utc }}" data-localtime>{{ item.latest_run.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}—{% endif %}</dd></div>
+          <div class="metric-wide"><dt>下次运行</dt><dd>{% if is_running and item.schedule.next_run_at %}<time datetime="{{ item.schedule.next_run_at|iso_utc }}" data-localtime>{{ item.schedule.next_run_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}—{% endif %}</dd></div>
+        </dl>
+        {% if item.latest_run and item.latest_run.error %}<p class="error-line">{{ item.latest_run.error }}</p>{% endif %}
+        <div class="task-card-footer">
+          <div class="task-card-actions">
+            <form method="post" action="/tasks/{{ item.task.id }}/scan" data-busy="扫描中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">扫描</button></form>
+            {% if is_running %}
+            <form method="post" action="/tasks/{{ item.task.id }}/schedule/pause" data-busy="暂停中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">暂停</button></form>
+            {% else %}
+            <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 1800 }}"><button type="submit" class="compact-button">启动</button></form>
+            {% endif %}
+          </div>
+          <div class="task-card-links">
+            <a href="/tasks/{{ item.task.id }}/edit">编辑</a>
+            <span class="card-arrow" aria-hidden="true">→</span>
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="table-wrap" id="task-table-wrap" hidden>
+    <table class="task-table">
+      <thead>
+        <tr>
+          <th>任务</th>
+          <th>状态</th>
+          <th>已管理目标</th>
+          <th>同步间隔</th>
+          <th>最近结果</th>
+          <th>最近扫描</th>
+          <th class="text-right">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in overviews %}
+        {% set is_scanning = item.latest_run and item.latest_run.status.value == 'running' %}
+        {% set is_running = item.schedule and item.schedule.enabled %}
+        {% set has_issue = item.latest_run and item.latest_run.status.value in ['failed', 'conflict'] %}
+        {% set search_text = (item.task.config.task_key ~ ' ' ~ item.task.config.source_root ~ ' ' ~ item.task.config.destination_root)|lower %}
+        <tr data-task-row data-card-href="/tasks/{{ item.task.id }}" data-search="{{ search_text }}" data-state="{{ 'running' if is_running else 'paused' }}" data-issue="{{ 'true' if has_issue else 'false' }}">
+          <td>
+            <div class="table-task-cell">
+              <span class="sidebar-dot {% if is_scanning %}dot-active{% elif is_running %}dot-running{% else %}dot-paused{% endif %}" aria-hidden="true"></span>
+              <div>
+                <a class="table-task-name" href="/tasks/{{ item.task.id }}">{{ item.task.config.task_key }}</a>
+                <span class="table-task-path" title="{{ item.task.config.source_root }}">{{ item.task.config.source_root }}</span>
+              </div>
+            </div>
+          </td>
+          <td>{% if is_scanning %}<span class="state active">扫描中</span>{% elif is_running %}<span class="state running">运行中</span>{% else %}<span class="state paused">已暂停</span>{% endif %}</td>
+          <td>{{ item.managed_target_count }}</td>
+          <td>{% if item.schedule %}{{ item.schedule.interval_seconds }} 秒{% else %}未设置{% endif %}</td>
+          <td>{% if item.latest_run %}<span class="state {{ item.latest_run.status.value|run_status_tone }}" data-status="{{ item.latest_run.status.value }}">{{ item.latest_run.status.value|run_status_label }}</span>{% else %}<span class="muted">尚未运行</span>{% endif %}</td>
+          <td>{% if item.latest_run %}<time datetime="{{ item.latest_run.started_at|iso_utc }}" data-localtime>{{ item.latest_run.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}—{% endif %}</td>
+          <td class="text-right">
+            <div class="table-actions">
+              <form method="post" action="/tasks/{{ item.task.id }}/scan" data-busy="扫描中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">扫描</button></form>
+              {% if is_running %}
+              <form method="post" action="/tasks/{{ item.task.id }}/schedule/pause" data-busy="暂停中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">暂停</button></form>
+              {% else %}
+              <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 1800 }}"><button type="submit" class="compact-button">启动</button></form>
+              {% endif %}
+              <a class="button-link compact-button" href="/tasks/{{ item.task.id }}/edit">编辑</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <p id="task-filter-empty" class="empty-state" hidden>没有符合筛选条件的任务。</p>
+</section>
+{% else %}
+<section class="empty-state">
+  <strong>还没有同步任务</strong>
+  <p>创建第一个任务，先进行安全预览，再决定是否写入目标目录。</p>
+  <a class="primary-action" href="/tasks/new">创建任务</a>
+</section>
+{% endif %}
+{% endblock %}

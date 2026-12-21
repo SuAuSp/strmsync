@@ -1,0 +1,15 @@
+{% macro render_run(run) %}
+<div><span class="state {{ run.status.value|run_status_tone }}" data-status="{{ run.status.value }}">{{ run.status.value|run_status_label }}</span><strong>#{{ run.id }}</strong><span><time datetime="{{ run.started_at|iso_utc }}" data-localtime>{{ run.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time></span><span>创建 {{ run.summary.create_count }} · 更新 {{ run.summary.update_count }} · 删除 {{ run.summary.delete_count }}</span></div>
+{% if run.error %}<p class="error-line">{{ run.error }}</p>{% endif %}
+{% if run.actions %}<details data-log-key="run-{{ run.id }}"><summary>查看 {{ run.actions|length }} 条动作日志</summary><ul class="action-list">{% for action in run.actions %}<li><span class="action-tag">{{ action.action_type|action_type_label }}</span> <code>{{ action.target_relative_path }}</code> — <span class="action-status action-status-{{ action.status }}">{{ action.status|action_status_label }}</span>{% if action.message %}：{{ action.message }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+{% endmacro %}
+  {% if history %}
+  {% set noop_runs = history|selectattr('status.value', 'equalto', 'succeeded')|rejectattr('actions')|list %}
+  <div class="run-list">{% for run in history if run.status.value != 'succeeded' or run.actions %}{{ render_run(run) }}{% endfor %}</div>
+  {% if noop_runs %}
+  <details class="noop-runs" data-log-key="noop">
+    <summary>{{ noop_runs|length }} 条无操作成功记录</summary>
+    <div class="run-list">{% for run in noop_runs %}{{ render_run(run) }}{% endfor %}</div>
+  </details>
+  {% endif %}
+  {% else %}<p class="muted">尚无同步记录。</p>{% endif %}

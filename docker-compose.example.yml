@@ -1,0 +1,36 @@
+services:
+  strmsync:
+    build:
+      context: ./src
+      dockerfile: Dockerfile
+    image: strmsync:local
+    container_name: strmsync
+    restart: unless-stopped
+    # 如目标媒体目录属于非 root 用户，建议通过 .env 指定 PUID / PGID 对齐权限：
+    # user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      TZ: Asia/Shanghai
+      STRMSYNC_SETTINGS: /app/settings.yaml
+    volumes:
+      - ./data:/app/data
+      - ./settings.yaml:/app/settings.yaml:ro
+      # 按宿主机实际路径修改冒号左侧（若源目录包含 rclone 挂载，建议保留 ro,rslave）
+      - /media/downloads:/media/downloads:ro,rslave
+      - /media/library:/media/library
+    # 通过 Nginx Proxy Manager 同网络容器名 http://strmsync:8000 反代，无需暴露宿主机端口；
+    # 若需本机调试，可取消下面注释：
+    # ports:
+    #   - "127.0.0.1:8000:8000"
+    networks:
+      - npm_proxy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+networks:
+  npm_proxy:
+    external: true
+    # 改为宿主机上 Nginx Proxy Manager 所在的实际 Docker 网络名（可通过 docker network ls 查看）
+    name: ${NPM_NETWORK:-npm_default}

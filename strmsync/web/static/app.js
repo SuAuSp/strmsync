@@ -1,0 +1,963 @@
+(() => {
+  const RUN_STATUS_LABELS = {
+    running: "扫描中",
+    dry_run: "演练预览",
+    succeeded: "成功",
+    failed: "失败",
+    conflict: "存在冲突",
+  };
+
+  function formatLocalTimes(root = document) {
+    root.querySelectorAll("time[data-localtime]").forEach((element) => {
+      const iso = element.getAttribute("datetime");
+      if (!iso) return;
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return;
+      const pad = (value) => String(value).padStart(2, "0");
+      const local = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+        `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+      if (!element.title) element.title = element.textContent.trim();
+      element.textContent = local;
+    });
+  }
+  formatLocalTimes();
+
+  const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    (value) => value.toString(16).padStart(2, "0")).join("");
+
+  const taskForm = document.querySelector("#task-form");
+  const versions = document.querySelector("#versions");
+
+  if (taskForm) {
+    let step = Number(taskForm.dataset.initialStep || 1);
+    const panels = [...taskForm.querySelectorAll("[data-step-panel]")];
+    const navigation = taskForm.querySelector(".step-actions");
+    const back = navigation.querySelector("[data-step-back]");
+    const next = navigation.querySelector("[data-step-next]");
+    const submitActions = taskForm.querySelector(".form-actions");
+    const indicators = [...document.querySelectorAll(".steps li")];
+    const stepError = taskForm.querySelector("#step-error");
+
+    function updateDraftSummary() {
+      const summary = document.querySelector("#draft-summary");
+      if (!summary) return;
+      const key = taskForm.elements.namedItem("task_key")?.value || "—";
+      const src = taskForm.elements.namedItem("source_root")?.value || "—";
+      const dst = taskForm.elements.namedItem("destination_root")?.value || "—";
+      const firstEp = taskForm.elements.namedItem("first_episode")?.value || "1";
+      const lastEp = taskForm.elements.namedItem("last_episode")?.value || "不限";
+      const versionCount = taskForm.querySelectorAll(".version-group").length;
+      const ruleCount = taskForm.querySelectorAll(".rule-group").length;
+      const mappingCount = taskForm.querySelectorAll(".mapping-row").length;
+      const rows = [
+        ["任务标识", key],
+        ["源目录", src],
+        ["目标目录", dst],
+        ["集数范围", `第 ${firstEp} 集 ～ ${lastEp === "不限" ? "不限" : `第 ${lastEp} 集`}`],
+        ["版本与规则", `${versionCount} 个版本，共 ${ruleCount} 条文件规则`],
+        ["路径映射", mappingCount ? `${mappingCount} 条前缀映射` : "无"],
+      ];
+      summary.replaceChildren(...rows.map(([label, value]) => {
+        const row = document.createElement("div");
+        const dt = document.createElement("dt");
+        dt.textContent = label;
+        const dd = document.createElement("dd");
+        dd.textContent = value;
+        row.append(dt, dd);
+        return row;
+      }));
+    }
+
+    function invalidateReviewedPreview() {
+      const token = taskForm.elements.namedItem("preview_token");
+      if (!token) return;
+      taskForm.action = taskForm.dataset.previewUrl;
+      token.remove();
+      const reviewed = panels[3].querySelector("[data-reviewed-plan]");
+      if (reviewed) reviewed.hidden = true;
+      const confirmation = taskForm.elements.namedItem("confirm_destination_creation");
+      if (confirmation) confirmation.disabled = true;
+      const refreshButton = submitActions.querySelector("button[formaction]");
+      if (refreshButton) refreshButton.remove();
+      const primaryButton = submitActions.querySelector("button.primary-action") || submitActions.querySelector("button");
+      if (primaryButton) primaryButton.textContent = "生成 dry-run 预览";
+    }
+
+    function showStep() {
+      panels.forEach((panel) => { panel.hidden = Number(panel.dataset.stepPanel) !== step; });
+      indicators.forEach((item, index) => {
+        const number = index + 1;
+        const active = number === step;
+        const completed = number < step;
+        item.classList.toggle("current", active);
+        item.classList.toggle("completed", completed);
+        item.classList.toggle("reachable", !active);
+        item.setAttribute("role", "button");
+        item.tabIndex = 0;
+        if (active) item.setAttribute("aria-current", "step");
+        else item.removeAttribute("aria-current");
+      });
+      back.hidden = step === 1;
+      next.hidden = step >= 4;
+      submitActions.hidden = step !== 4;
+      navigation.hidden = false;
+      if (step === 4) updateDraftSummary();
+    }
+
+    function jumpToStep(targetStep) {
+      if (targetStep === step || targetStep < 1 || targetStep > panels.length) return;
+      if (step === 4 && targetStep < 4) invalidateReviewedPreview();
+      stepError.textContent = "";
+      step = targetStep;
+      showStep();
+      panels[step - 1].querySelector("h2").focus();
+    }
+
+    async function advanceStep() {
+      const panel = panels.find((item) => Number(item.dataset.stepPanel) === step);
+      const invalid = panel.querySelector(":invalid");
+      if (invalid) {
+        invalid.closest("details")?.setAttribute("open", "");
+        invalid.reportValidity();
+        return false;
+      }
+      next.disabled = back.disabled = true;
+      stepError.textContent = "";
+      try {
+        const response = await fetch("/tasks/validate-step/" + step, {
+          method: "POST", body: new FormData(taskForm),
+        });
+        const { errors } = await response.json();
+        if (!response.ok) {
+          stepError.textContent = (errors || ["无法验证表单，请重试。"]).join(" ");
+          return false;
+        }
+        step += 1;
+        showStep();
+        panels[step - 1].querySelector("h2").focus();
+        return true;
+      } catch {
+        stepError.textContent = "网络连接失败。表单内容已保留，请重试。";
+        return false;
+      } finally {
+        next.disabled = back.disabled = false;
+      }
+    }
+
+    next.addEventListener("click", () => { advanceStep(); });
+    back.addEventListener("click", () => {
+      if (step === 4) invalidateReviewedPreview();
+      stepError.textContent = "";
+      step -= 1;
+      showStep();
+      panels[step - 1].querySelector("h2").focus();
+    });
+    indicators.forEach((item, index) => {
+      const targetStep = index + 1;
+      item.addEventListener("click", () => jumpToStep(targetStep));
+      item.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          jumpToStep(targetStep);
+        }
+      });
+    });
+    taskForm.addEventListener("invalid", (event) => {
+      const invalidPanel = event.target?.closest?.("[data-step-panel]");
+      if (invalidPanel && invalidPanel.hidden) {
+        step = Number(invalidPanel.dataset.stepPanel);
+        showStep();
+      }
+      event.target?.closest?.("details")?.setAttribute("open", "");
+    }, true);
+    taskForm.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || step >= 4) return;
+      if (event.target?.closest(".rule-tester")) return;
+      const tag = event.target?.tagName;
+      if (tag === "INPUT" || tag === "SELECT") {
+        event.preventDefault();
+        next.click();
+      }
+    });
+    taskForm.addEventListener("submit", () => panels.forEach((panel) => { panel.hidden = false; }));
+    navigation.hidden = false;
+    showStep();
+  }
+
+  const RULE_PRESETS = {
+    mp4: { pattern: "\\D*(\\d+).*\\.mp4$", output: "strm", suffix: ".strm" },
+    mkv: { pattern: "\\D*(\\d+).*\\.mkv$", output: "strm", suffix: ".strm" },
+    ass: { pattern: "\\D*(\\d+).*\\.ass$", output: "copy", suffix: ".ass" },
+    srt: { pattern: "\\D*(\\d+).*\\.srt$", output: "copy", suffix: ".srt" },
+  };
+
+  function ruleMarkup(presetKey = "mp4") {
+    const preset = RULE_PRESETS[presetKey] || RULE_PRESETS.mp4;
+    const strmSelected = preset.output === "strm" ? " selected" : "";
+    const copySelected = preset.output === "copy" ? " selected" : "";
+    return `<div class="rule-group">
+      <div class="rule-heading"><strong>规则 <span data-rule-number></span></strong><button type="button" class="ghost-danger" data-remove-rule>删除</button></div>
+      <input type="hidden" data-field="rule_key" value="${randomKey()}">
+      <div class="rule-grid">
+        <label class="rule-pattern-field">源文件正则<span class="pattern-input-row"><input data-field="rule_pattern" required value="${preset.pattern}" placeholder="例如 Show-(\\d+)\\.mp4$"></span></label>
+        <label>输出方式<select data-field="rule_output"><option value="strm"${strmSelected}>STRM</option><option value="copy"${copySelected}>复制</option></select></label>
+        <label>目标后缀<input data-field="rule_suffix" required value="${preset.suffix}" placeholder=".strm / .ass"></label>
+        <label>集数偏移<input data-field="rule_offset" type="number" value="0"></label>
+      </div>
+    </div>`;
+  }
+
+  function versionMarkup() {
+    return `<section class="version-group">
+      <div class="version-title">
+        <span class="version-badge">版本 <span data-version-number></span></span>
+        <span class="version-rule-count" data-version-rule-count>1 条规则</span>
+      </div>
+      <button class="remove-button ghost-danger" type="button" data-remove-version>删除版本</button>
+      <input type="hidden" data-field="version_key" value="${randomKey()}">
+      <div class="version-shared">
+        <label class="template-field">共享目标模板<input data-field="version_template" required value="S01E%02d" placeholder="例如 S01E%02d"></label>
+        <label class="priority-field">共享优先级<input data-field="version_priority" type="number" value="100"></label>
+        <div class="template-preview" aria-live="polite"><span>生成示例</span><code data-template-preview>第 1 集 → S01E01.strm</code></div>
+      </div>
+      <div class="rules-list" data-rules>${ruleMarkup()}</div>
+      <div class="version-footer">
+        <button type="button" class="compact-button" data-add-rule>＋ 添加文件规则</button>
+        <div class="quick-add-presets" data-quick-presets>
+          <span class="muted">快速新增：</span>
+          <button type="button" class="chip-button" data-preset="mp4">MP4</button>
+          <button type="button" class="chip-button" data-preset="mkv">MKV</button>
+          <button type="button" class="chip-button" data-preset="ass">ASS 字幕</button>
+          <button type="button" class="chip-button" data-preset="srt">SRT 字幕</button>
+        </div>
+      </div>
+    </section>`;
+  }
+
+  function formatTemplateExample(template, episode) {
+    if (!template) return "—";
+    try {
+      let replaced = false;
+      const rendered = template.replace(/%0?(\d*)d/, (_, width) => {
+        replaced = true;
+        return width ? String(episode).padStart(Number(width), "0") : String(episode);
+      });
+      return replaced ? rendered : template;
+    } catch {
+      return template;
+    }
+  }
+
+  function updateVersionPreview(version) {
+    const preview = version.querySelector("[data-template-preview]");
+    if (!preview) return;
+    const template = version.querySelector('[data-field="version_template"]')?.value?.trim() || "";
+    const firstRule = version.querySelector(".rule-group");
+    const suffix = firstRule?.querySelector('[data-field="rule_suffix"]')?.value?.trim() || ".strm";
+    const offset = Number(firstRule?.querySelector('[data-field="rule_offset"]')?.value || 0);
+    const firstEp = Number(taskForm?.elements.namedItem("first_episode")?.value || 1);
+    const rendered = formatTemplateExample(template, firstEp + offset);
+    preview.textContent = `第 ${firstEp + offset} 集 → ${rendered}${suffix}`;
+  }
+
+  function renumber() {
+    if (!versions) return;
+    const allVersions = versions.querySelectorAll(".version-group");
+    allVersions.forEach((version, versionIndex) => {
+      version.querySelector("[data-version-number]").textContent = String(versionIndex + 1);
+      version.querySelectorAll('[data-field^="version_"]').forEach((field) => {
+        field.name = `${field.dataset.field}_${versionIndex}`;
+      });
+      const rules = version.querySelectorAll(".rule-group");
+      const countLabel = version.querySelector("[data-version-rule-count]");
+      if (countLabel) countLabel.textContent = `${rules.length} 条规则`;
+      rules.forEach((rule, ruleIndex) => {
+        enhanceRule(rule, ruleIndex);
+        addMoveControls(rule, rule.querySelector(".rule-heading"), null, rules.length <= 1);
+        rule.querySelector("[data-rule-number]").textContent = String(ruleIndex + 1);
+        rule.querySelectorAll("[data-field]").forEach((field) => {
+          field.name = `${field.dataset.field}_${versionIndex}_${ruleIndex}`;
+        });
+      });
+      const removeVersion = version.querySelector("[data-remove-version]");
+      addMoveControls(version, removeVersion.parentElement, removeVersion, allVersions.length <= 1);
+      removeVersion.disabled = allVersions.length === 1;
+      version.querySelectorAll("[data-remove-rule]").forEach((button) => {
+        button.disabled = rules.length === 1;
+      });
+      updateVersionPreview(version);
+    });
+  }
+
+  function enhanceRule(rule, index) {
+    if (!rule.querySelector("details.rule-editor")) {
+      const editor = document.createElement("details");
+      editor.className = "rule-editor";
+      editor.open = index === 0;
+      const summary = document.createElement("summary");
+      summary.className = "rule-summary";
+      const grid = rule.querySelector(".rule-grid");
+      editor.append(summary, grid);
+      rule.append(editor);
+
+      const patternRow = grid.querySelector(".pattern-input-row");
+      const testerToggle = document.createElement("button");
+      testerToggle.type = "button";
+      testerToggle.className = "compact-button tester-inline-btn";
+      testerToggle.textContent = "测试";
+      testerToggle.setAttribute("aria-expanded", "false");
+      if (patternRow) patternRow.append(testerToggle);
+
+      const tester = document.createElement("div");
+      tester.className = "rule-tester";
+      const testerBody = document.createElement("div");
+      testerBody.className = "tester-body";
+      testerBody.hidden = true;
+      const testerRow = document.createElement("div");
+      testerRow.className = "tester-row";
+      const sampleInput = document.createElement("input");
+      sampleInput.type = "text";
+      sampleInput.placeholder = "输入示例文件名，例如 [Nekomoe kissaten][Show][11][1080p].mp4";
+      const testButton = document.createElement("button");
+      testButton.type = "button";
+      testButton.textContent = "测试匹配";
+      const testOutput = document.createElement("span");
+      testOutput.className = "tester-result";
+      testOutput.setAttribute("role", "status");
+      testerToggle.addEventListener("click", () => {
+        const opening = testerBody.hidden;
+        testerBody.hidden = !opening;
+        testerToggle.setAttribute("aria-expanded", String(opening));
+        testerToggle.classList.toggle("active", opening);
+        if (opening) sampleInput.focus();
+      });
+      async function runRuleTest() {
+        const filename = sampleInput.value.trim();
+        if (!filename) {
+          testOutput.dataset.tone = "invalid";
+          testOutput.textContent = "请输入示例文件名。";
+          return;
+        }
+        const pattern = rule.querySelector('[data-field="rule_pattern"]').value;
+        const offset = Number(rule.querySelector('[data-field="rule_offset"]').value || 0);
+        testButton.disabled = true;
+        try {
+          const response = await fetch("/api/rules/test", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pattern, filename, episode_offset: offset }),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            testOutput.dataset.tone = "invalid";
+            testOutput.textContent = data.message || "测试请求失败。";
+          } else if (data.error) {
+            testOutput.dataset.tone = "invalid";
+            testOutput.textContent = data.error;
+          } else if (data.matched) {
+            testOutput.dataset.tone = "existing";
+            testOutput.textContent = `匹配成功 · 提取到第 ${data.episode} 集`;
+          } else {
+            testOutput.dataset.tone = "creatable";
+            testOutput.textContent = "未匹配该文件名";
+          }
+        } catch {
+          testOutput.dataset.tone = "invalid";
+          testOutput.textContent = "网络错误，请稍后重试。";
+        } finally {
+          testButton.disabled = false;
+        }
+      }
+      testButton.addEventListener("click", runRuleTest);
+      sampleInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          runRuleTest();
+        }
+      });
+      testerRow.append(sampleInput, testButton);
+      testerBody.append(testerRow, testOutput);
+      tester.append(testerBody);
+      grid.querySelector(".rule-pattern-field")?.append(tester);
+      rule.addEventListener("input", () => {
+        updateRuleSummary(rule);
+        const parentVersion = rule.closest(".version-group");
+        if (parentVersion) updateVersionPreview(parentVersion);
+      });
+      rule.addEventListener("change", () => {
+        updateRuleSummary(rule);
+        const parentVersion = rule.closest(".version-group");
+        if (parentVersion) updateVersionPreview(parentVersion);
+      });
+    }
+    updateRuleSummary(rule);
+  }
+
+  function updateRuleSummary(rule) {
+    const pattern = rule.querySelector('[data-field="rule_pattern"]')?.value || "未填写正则";
+    const outputEl = rule.querySelector('[data-field="rule_output"]');
+    const outputKind = outputEl?.value || "strm";
+    const outputText = outputEl?.selectedOptions[0]?.textContent || "STRM";
+    const suffix = rule.querySelector('[data-field="rule_suffix"]')?.value || "无后缀";
+    const offset = Number(rule.querySelector('[data-field="rule_offset"]')?.value || 0);
+    const summary = rule.querySelector(".rule-summary");
+    summary.replaceChildren();
+    const tag = document.createElement("span");
+    tag.className = `rule-kind-badge kind-${outputKind}`;
+    tag.textContent = outputText;
+    const code = document.createElement("code");
+    code.className = "summary-pattern";
+    code.textContent = pattern;
+    const suffixEl = document.createElement("span");
+    suffixEl.className = "summary-meta";
+    suffixEl.textContent = `→ ${suffix}${offset ? `（偏移 ${offset > 0 ? `+${offset}` : offset}）` : ""}`;
+    summary.append(tag, code, suffixEl);
+  }
+
+  function addMoveControls(group, container, before = null, hide = false) {
+    let controls = container.querySelector(":scope > .move-controls");
+    if (!controls) {
+      controls = document.createElement("span");
+      controls.className = "move-controls";
+      for (const [direction, label] of [["up", "上移"], ["down", "下移"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.dataset.move = direction;
+        controls.append(button);
+      }
+      container.insertBefore(controls, before);
+    }
+    controls.hidden = hide;
+    controls.firstElementChild.disabled = !group.previousElementSibling;
+    controls.lastElementChild.disabled = !group.nextElementSibling;
+  }
+
+  if (versions) {
+    versions.querySelectorAll("input, select").forEach((field) => {
+      const match = field.name.match(/^(version_key|version_template|version_priority)_\d+$/) ||
+        field.name.match(/^(rule_key|rule_pattern|rule_output|rule_suffix|rule_offset)_\d+_\d+$/);
+      if (match) field.dataset.field = match[1];
+    });
+    document.querySelector("[data-add-version]").addEventListener("click", () => {
+      versions.insertAdjacentHTML("beforeend", versionMarkup());
+      renumber();
+    });
+    versions.addEventListener("input", (event) => {
+      const version = event.target.closest(".version-group");
+      if (version) updateVersionPreview(version);
+    });
+    versions.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (button.matches("[data-move]")) {
+        const group = button.closest(".rule-group, .version-group");
+        if (button.dataset.move === "up") group.previousElementSibling.before(group);
+        else group.nextElementSibling.after(group);
+        renumber();
+        const editor = group.querySelector("details.rule-editor");
+        if (editor) editor.open = true;
+        group.querySelector("input:not([type=hidden])").focus();
+        return;
+      } else if (button.matches("[data-add-rule]")) {
+        const list = button.closest(".version-group").querySelector("[data-rules]");
+        list.insertAdjacentHTML("beforeend", ruleMarkup());
+        renumber();
+        const added = list.lastElementChild;
+        const editor = added?.querySelector("details.rule-editor");
+        if (editor) editor.open = true;
+        added?.querySelector('[data-field="rule_pattern"]')?.focus();
+        return;
+      } else if (button.matches("[data-preset]")) {
+        const list = button.closest(".version-group").querySelector("[data-rules]");
+        list.insertAdjacentHTML("beforeend", ruleMarkup(button.dataset.preset));
+        renumber();
+        const added = list.lastElementChild;
+        const editor = added?.querySelector("details.rule-editor");
+        if (editor) editor.open = true;
+        added?.querySelector('[data-field="rule_pattern"]')?.focus();
+        return;
+      } else if (button.matches("[data-remove-rule]")) {
+        button.closest(".rule-group").remove();
+      } else if (button.matches("[data-remove-version]")) {
+        button.closest(".version-group").remove();
+      } else return;
+      renumber();
+    });
+    taskForm.addEventListener("submit", renumber);
+    renumber();
+  }
+
+  const mappings = document.querySelector("#mappings");
+  if (mappings) {
+    const renumberMappings = () => mappings.querySelectorAll(".mapping-row").forEach((row, index) => {
+      row.querySelector("input[name^='mapping_source']").name = `mapping_source_${index}`;
+      row.querySelector("input[name^='mapping_media']").name = `mapping_media_${index}`;
+    });
+    document.querySelector("[data-add-mapping]").addEventListener("click", () => {
+      mappings.insertAdjacentHTML("beforeend", `<div class="mapping-row"><label>服务器源前缀<input name="mapping_source"></label><label>媒体服务器前缀<input name="mapping_media"></label><button type="button" data-remove-mapping>删除</button></div>`);
+      renumberMappings();
+    });
+    mappings.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-remove-mapping]");
+      if (button) { button.closest(".mapping-row").remove(); renumberMappings(); }
+    });
+    taskForm.addEventListener("submit", renumberMappings);
+    renumberMappings();
+  }
+
+  const dialog = document.querySelector("#directory-dialog");
+  if (dialog) {
+    let scope = "source";
+    let target = null;
+    let trail = [];
+    let currentEntries = [];
+    let requestId = 0;
+    const currentLabel = dialog.querySelector("#directory-current");
+    const list = dialog.querySelector("#directory-list");
+    const select = dialog.querySelector("#directory-select");
+    const parent = dialog.querySelector("#directory-parent");
+    const filterInput = dialog.querySelector("#directory-filter");
+
+    function normalizePath(value) {
+      return value.replaceAll("\\", "/").replace(/\/+$/, "");
+    }
+
+    function renderEntries() {
+      const keyword = (filterInput?.value || "").trim().toLowerCase();
+      const filtered = keyword
+        ? currentEntries.filter((entry) => entry.name.toLowerCase().includes(keyword))
+        : currentEntries;
+      if (!currentEntries.length) {
+        const empty = document.createElement("p");
+        empty.className = "directory-empty";
+        empty.textContent = trail.length
+          ? "当前目录下没有子目录，可直接点击右下角“选择当前目录”。"
+          : "未配置可用的允许根目录。";
+        list.replaceChildren(empty);
+        return;
+      }
+      if (!filtered.length) {
+        const empty = document.createElement("p");
+        empty.className = "directory-empty";
+        empty.textContent = `未找到包含“${keyword}”的子目录。`;
+        list.replaceChildren(empty);
+        return;
+      }
+      list.replaceChildren(...filtered.map((entry) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+        const label = document.createElement("span");
+        label.textContent = entry.name;
+        button.append(label);
+        button.addEventListener("click", () => browse([...trail, entry]));
+        return button;
+      }));
+    }
+
+    async function fetchDirectories(path = "") {
+      const query = new URLSearchParams({ scope });
+      if (path) query.set("path", path);
+      const response = await fetch(`/api/directories?${query}`);
+      if (!response.ok) throw new Error("Directory request failed");
+      return response.json();
+    }
+
+    async function browse(segments = []) {
+      const id = ++requestId;
+      const path = segments.at(-1)?.path || "";
+      if (filterInput) filterInput.value = "";
+      select.disabled = parent.disabled = true;
+      list.textContent = "正在读取目录…";
+      let entries;
+      try {
+        entries = await fetchDirectories(path);
+      } catch {
+        if (id !== requestId) return;
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "无法读取目录，点击重试";
+        retry.onclick = () => browse(segments);
+        list.replaceChildren(retry);
+        parent.disabled = !segments.length;
+        if (segments.length) parent.onclick = () => browse(segments.slice(0, -1));
+        return;
+      }
+      if (id !== requestId) return;
+      trail = segments;
+      currentEntries = entries;
+      select.disabled = parent.disabled = !path;
+      parent.onclick = () => browse(trail.slice(0, -1));
+      currentLabel.textContent = path || "请选择允许的根目录";
+      const breadcrumbs = dialog.querySelector("#directory-breadcrumbs");
+      breadcrumbs.replaceChildren();
+      ["允许的根目录", ...trail.map((entry) => entry.name)].forEach((name, index) => {
+        const crumb = document.createElement("button");
+        crumb.type = "button";
+        crumb.textContent = name;
+        if (index === trail.length) crumb.setAttribute("aria-current", "location");
+        crumb.onclick = () => browse(trail.slice(0, index));
+        breadcrumbs.append(crumb);
+      });
+      renderEntries();
+    }
+
+    async function openForCurrentValue(initialPath) {
+      if (!initialPath) {
+        await browse();
+        return;
+      }
+      const normalizedTarget = normalizePath(initialPath).toLowerCase();
+      try {
+        const roots = await fetchDirectories();
+        const matchedRoot = roots.find((entry) => {
+          const rootNorm = normalizePath(entry.path).toLowerCase();
+          return normalizedTarget === rootNorm || normalizedTarget.startsWith(`${rootNorm}/`);
+        });
+        if (!matchedRoot) {
+          await browse();
+          return;
+        }
+        const resolved = [matchedRoot];
+        let current = matchedRoot;
+        while (normalizePath(current.path).toLowerCase() !== normalizedTarget) {
+          const children = await fetchDirectories(current.path);
+          const nextEntry = children.find((entry) => {
+            const childNorm = normalizePath(entry.path).toLowerCase();
+            return normalizedTarget === childNorm || normalizedTarget.startsWith(`${childNorm}/`);
+          });
+          if (!nextEntry) break;
+          resolved.push(nextEntry);
+          current = nextEntry;
+        }
+        await browse(resolved);
+      } catch {
+        await browse();
+      }
+    }
+
+    if (filterInput) {
+      filterInput.addEventListener("input", renderEntries);
+    }
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    document.querySelectorAll("[data-directory-picker]").forEach((button) => {
+      button.addEventListener("click", () => {
+        scope = button.dataset.directoryPicker;
+        target = document.querySelector(`#${button.dataset.target}`);
+        dialog.showModal();
+        openForCurrentValue(target?.value?.trim() || "");
+      });
+    });
+    select.addEventListener("click", () => {
+      if (!trail.length || !target) return;
+      target.value = trail.at(-1).path;
+      target.dispatchEvent(new Event("change", { bubbles: true }));
+      dialog.close();
+    });
+  }
+
+  const themeToggle = document.querySelector("#theme-toggle");
+  if (themeToggle) {
+    const modes = ["auto", "light", "dark"];
+    const labels = { auto: "自动", light: "浅色", dark: "深色" };
+    const icons = {
+      auto: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+      light: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>',
+      dark: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+    };
+    function currentTheme() {
+      const saved = document.documentElement.dataset.theme;
+      return saved === "light" || saved === "dark" ? saved : "auto";
+    }
+    function renderTheme(mode) {
+      themeToggle.innerHTML = `${icons[mode]}<span>${labels[mode]}</span>`;
+      themeToggle.title = `当前主题：${labels[mode]}（点击切换）`;
+    }
+    function applyTheme(mode) {
+      if (mode === "auto") {
+        delete document.documentElement.dataset.theme;
+        try { localStorage.removeItem("strmsync-theme"); } catch {}
+      } else {
+        document.documentElement.dataset.theme = mode;
+        try { localStorage.setItem("strmsync-theme", mode); } catch {}
+      }
+      renderTheme(mode);
+    }
+    renderTheme(currentTheme());
+    themeToggle.addEventListener("click", () => {
+      const nextMode = modes[(modes.indexOf(currentTheme()) + 1) % modes.length];
+      applyTheme(nextMode);
+    });
+  }
+
+  const healthIndicator = document.querySelector("#health-indicator");
+  if (healthIndicator) {
+    const healthText = healthIndicator.querySelector(".health-text") || healthIndicator;
+    async function checkHealth() {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const response = await fetch("/health", { cache: "no-store" });
+        const ok = response.ok;
+        healthIndicator.classList.toggle("offline", !ok);
+        healthText.textContent = ok ? "服务运行中" : "服务异常";
+      } catch {
+        healthIndicator.classList.add("offline");
+        healthText.textContent = "连接中断";
+      }
+    }
+    setInterval(checkHealth, 30000);
+  }
+
+  document.querySelectorAll("[data-notice] .notice-close").forEach((button) => {
+    button.addEventListener("click", () => button.closest("[data-notice]")?.remove());
+  });
+
+  const taskSearch = document.querySelector("#task-search");
+  const filterButtons = [...document.querySelectorAll("[data-filter]")];
+  const viewButtons = [...document.querySelectorAll("[data-view-mode]")];
+  const cardsWrap = document.querySelector("#task-cards-wrap");
+  const tableWrap = document.querySelector("#task-table-wrap");
+  const taskCards = [...document.querySelectorAll("[data-task-card]")];
+  const taskRows = [...document.querySelectorAll("[data-task-row]")];
+  const filterEmpty = document.querySelector("#task-filter-empty");
+
+  if (viewButtons.length && cardsWrap && tableWrap) {
+    function applyViewMode(mode) {
+      const normalized = mode === "table" ? "table" : "cards";
+      cardsWrap.hidden = normalized !== "cards";
+      tableWrap.hidden = normalized !== "table";
+      viewButtons.forEach((button) => {
+        const active = button.dataset.viewMode === normalized;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      try { localStorage.setItem("strmsync-view", normalized); } catch {}
+    }
+    let initialView = "cards";
+    try {
+      const savedView = localStorage.getItem("strmsync-view");
+      if (savedView === "table" || savedView === "cards") initialView = savedView;
+    } catch {}
+    applyViewMode(initialView);
+    viewButtons.forEach((button) => {
+      button.addEventListener("click", () => applyViewMode(button.dataset.viewMode));
+    });
+  }
+
+  if ((taskCards.length || taskRows.length) && (taskSearch || filterButtons.length)) {
+    let activeFilter = "all";
+    function matchesItem(element, keyword) {
+      const matchesKeyword = !keyword || (element.dataset.search || "").includes(keyword);
+      const matchesState = activeFilter === "all" ||
+        (activeFilter === "issue"
+          ? element.dataset.issue === "true"
+          : element.dataset.state === activeFilter);
+      return matchesKeyword && matchesState;
+    }
+    function applyTaskFilter() {
+      const keyword = (taskSearch?.value || "").trim().toLowerCase();
+      let visible = 0;
+      taskCards.forEach((card) => {
+        const show = matchesItem(card, keyword);
+        card.hidden = !show;
+        if (show) visible += 1;
+      });
+      taskRows.forEach((row) => {
+        row.hidden = !matchesItem(row, keyword);
+      });
+      if (filterEmpty) filterEmpty.hidden = visible > 0;
+    }
+    taskSearch?.addEventListener("input", applyTaskFilter);
+    filterButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        activeFilter = button.dataset.filter || "all";
+        filterButtons.forEach((item) => item.classList.toggle("active", item === button));
+        applyTaskFilter();
+      });
+    });
+  }
+
+  const status = document.querySelector("[data-task-events]");
+  if (status && window.EventSource) {
+    const stream = new EventSource(status.dataset.taskEvents);
+    const history = document.querySelector("#run-history");
+    const targetsContainer = document.querySelector("#managed-targets");
+    const stateBadge = document.querySelector("#task-state-badge");
+    const targetCount = document.querySelector("#managed-target-count");
+    const nextRunCell = document.querySelector("[data-schedule-next] dd");
+    stream.addEventListener("task", (event) => {
+      const data = JSON.parse(event.data);
+      const latestLabel = data.latest_status ? (RUN_STATUS_LABELS[data.latest_status] || data.latest_status) : "";
+      status.textContent = `实时状态：${data.enabled ? "运行中" : "已暂停"} · 已管理 ${data.managed_target_count} 个目标${latestLabel ? ` · 最近结果 ${latestLabel}` : ""}`;
+      if (stateBadge) {
+        const scanning = data.latest_status === "running";
+        stateBadge.className = `state ${scanning ? "active" : (data.enabled ? "running" : "paused")}`;
+        stateBadge.textContent = scanning ? "扫描中" : (data.enabled ? "运行中" : "已暂停");
+      }
+      const activeSidebarDot = document.querySelector(".sidebar-task.active .sidebar-dot");
+      if (activeSidebarDot) {
+        const scanning = data.latest_status === "running";
+        activeSidebarDot.className = `sidebar-dot ${scanning ? "dot-active" : (data.enabled ? "dot-running" : "dot-paused")}`;
+      }
+      const activeSidebarMeta = document.querySelector(".sidebar-task.active .sidebar-task-meta");
+      if (activeSidebarMeta && data.managed_target_count !== undefined) {
+        activeSidebarMeta.textContent = String(data.managed_target_count);
+      }
+      if (targetCount && data.managed_target_count !== undefined) {
+        targetCount.textContent = String(data.managed_target_count);
+      }
+      if (nextRunCell) {
+        if (data.enabled && data.next_run_at) {
+          const time = document.createElement("time");
+          time.setAttribute("datetime", data.next_run_at);
+          time.dataset.localtime = "";
+          time.textContent = data.next_run_at;
+          nextRunCell.replaceChildren(time);
+          formatLocalTimes(nextRunCell);
+        } else {
+          nextRunCell.textContent = "暂停中";
+        }
+      }
+    });
+    stream.addEventListener("history", (event) => {
+      const openKeys = new Set([...history.querySelectorAll("[data-log-key][open]")]
+        .map((item) => item.dataset.logKey));
+      history.innerHTML = JSON.parse(event.data);
+      formatLocalTimes(history);
+      history.querySelectorAll("[data-log-key]").forEach((item) => {
+        item.open = openKeys.has(item.dataset.logKey);
+      });
+    });
+    stream.addEventListener("targets", (event) => {
+      if (!targetsContainer) return;
+      const openKeys = new Set([...targetsContainer.querySelectorAll("[data-target-key][open]")]
+        .map((item) => item.dataset.targetKey));
+      targetsContainer.innerHTML = JSON.parse(event.data);
+      targetsContainer.querySelectorAll("[data-target-key]").forEach((item) => {
+        item.open = openKeys.has(item.dataset.targetKey);
+      });
+    });
+    stream.addEventListener("removed", () => {
+      stream.close();
+      status.textContent = "任务已删除。";
+    });
+    stream.onerror = () => { status.textContent = "实时状态连接中断，浏览器将自动重连。"; };
+  }
+
+  const destination = document.querySelector("#destination-root");
+  const destinationStatus = document.querySelector("#destination-status");
+  const createDestinationField = document.querySelector("#create-destination-field");
+  if (destination && destinationStatus) {
+    let validationTimer;
+    let validationId = 0;
+    async function validateDestination() {
+      const id = ++validationId;
+      const path = destination.value;
+      if (!path) {
+        destinationStatus.textContent = "";
+        delete destinationStatus.dataset.status;
+        createDestinationField?.classList.remove("is-optional");
+        return;
+      }
+      try {
+        const response = await fetch("/api/directories/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scope: "destination", path }),
+        });
+        const result = await response.json();
+        if (id !== validationId || destination.value !== path) return;
+        const labels = { existing: "目录已存在", creatable: "可在确认后创建", invalid: "路径无效" };
+        destinationStatus.dataset.status = result.status || "invalid";
+        destinationStatus.textContent = result.status === "invalid" && result.reason
+          ? `路径无效：${result.reason}`
+          : (labels[result.status] || "无法验证路径，请重试。");
+        createDestinationField?.classList.toggle("is-optional", result.status === "existing");
+      } catch {
+        if (id !== validationId || destination.value !== path) return;
+        destinationStatus.dataset.status = "invalid";
+        destinationStatus.textContent = "暂时无法验证。修改路径或移开焦点后重试。";
+      }
+    }
+    destination.addEventListener("input", () => {
+      clearTimeout(validationTimer);
+      validationTimer = setTimeout(validateDestination, 250);
+    });
+    destination.addEventListener("change", validateDestination);
+    destination.addEventListener("blur", validateDestination);
+    if (destination.value) validateDestination();
+  }
+
+  const confirmDialog = document.querySelector("#confirm-dialog");
+  const confirmMessage = document.querySelector("#confirm-message");
+  const confirmAccept = document.querySelector("#confirm-accept");
+  let pendingForm = null;
+
+  if (confirmDialog && confirmMessage && confirmAccept) {
+    confirmDialog.querySelectorAll("[data-confirm-cancel]").forEach((button) => {
+      button.addEventListener("click", () => {
+        pendingForm = null;
+        confirmDialog.close();
+      });
+    });
+    confirmDialog.addEventListener("click", (event) => {
+      if (event.target === confirmDialog) {
+        pendingForm = null;
+        confirmDialog.close();
+      }
+    });
+    confirmAccept.addEventListener("click", () => {
+      const targetForm = pendingForm;
+      pendingForm = null;
+      confirmDialog.close();
+      if (!targetForm) return;
+      targetForm.dataset.confirmedOnce = "true";
+      targetForm.requestSubmit();
+    });
+  }
+
+  document.querySelectorAll("form[data-confirm]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      if (form.dataset.confirmedOnce === "true") {
+        delete form.dataset.confirmedOnce;
+        return;
+      }
+      if (confirmDialog && confirmMessage) {
+        event.preventDefault();
+        pendingForm = form;
+        confirmMessage.textContent = form.dataset.confirm || "确认执行此操作？";
+        confirmDialog.showModal();
+      } else if (!window.confirm(form.dataset.confirm)) {
+        event.preventDefault();
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-card-href]").forEach((card) => {
+    card.addEventListener("click", (event) => {
+      if (event.target.closest("a, button, form, input, select, summary")) return;
+      if (window.getSelection()?.toString()) return;
+      const href = card.dataset.cardHref;
+      if (!href) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey) {
+        window.open(href, "_blank", "noopener");
+      } else {
+        window.location.href = href;
+      }
+    });
+  });
+
+  document.querySelectorAll("form[data-busy]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      if (event.defaultPrevented) return;
+      const submitter = event.submitter || form.querySelector('button[type="submit"]');
+      if (submitter && !submitter.disabled) {
+        submitter.disabled = true;
+        submitter.textContent = form.dataset.busy || "处理中…";
+      }
+    });
+  });
+})();

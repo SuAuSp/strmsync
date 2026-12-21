@@ -1,0 +1,911 @@
+"""Server-rendered dashboard routes."""
+
+import asyncio
+import hmac
+import json
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
+from uuid import uuid4
+
+from fastapi import APIRouter, Request, status
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
+from fastapi.templating import Jinja2Templates
+
+from strmsync.application import (
+    FileRuleDraft,
+    RuleVersionDraft,
+    VersionedTaskDraft,
+    expand_flat_config,
+    flatten_versioned_config,
+)
+from strmsync.application.exceptions import (
+    ConfirmationRequiredError,
+    PasswordChangeError,
+    TaskNotFoundError,
+    TaskPreparationError,
+    UnsafeTaskUpdateError,
+)
+from strmsync.application.models import TaskDraft, TaskPreparation
+from strmsync.bootstrap import ApplicationRuntime
+from strmsync.domain import OutputKind, PathMapping
+from strmsync.domain.exceptions import ConfigurationError
+from strmsync.infrastructure.filesystem import DirectoryScope, PathStatus
+from strmsync.infrastructure.security import (
+    SESSION_COOKIE_NAME,
+    SessionAuthManager,
+    safe_next_path,
+)
+from strmsync.scheduler.exceptions import ScheduleNotFoundError
+from strmsync.web.mappers import plan_response
+
+router = APIRouter(include_in_schema=False)
+STATIC_DIR = Path(__file__).with_name("static")
+templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
+
+
+def _static_version(filename: str) -> str:
+    try:
+        return str((STATIC_DIR / filename).stat().st_mtime_ns)
+    except OSError:
+        return "0"
+
+
+templates.env.globals["static_version"] = _static_version
+
+RUN_STATUS_LABELS: dict[str, str] = {
+    "running": "扫描中",
+    "dry_run": "演练预览",
+    "succeeded": "成功",
+    "failed": "失败",
+    "conflict": "存在冲突",
+}
+
+RUN_STATUS_TONES: dict[str, str] = {
+    "running": "active",
+    "dry_run": "paused",
+    "succeeded": "running",
+    "failed": "danger",
+    "conflict": "warning",
+}
+
+ACTION_TYPE_LABELS: dict[str, str] = {
+    "CreateTarget": "创建",
+    "UpdateTarget": "更新",
+    "FallbackTarget": "回退",
+    "DeleteTarget": "删除",
+    "RemoveHistoricalVersion": "移除历史版本",
+}
+
+ACTION_STATUS_LABELS: dict[str, str] = {
+    "succeeded": "成功",
+    "failed": "失败",
+    "dry_run": "演练",
+    "skipped": "已跳过",
+}
+
+REASON_LABELS: dict[str, str] = {
+    "new_version": "发现更高优先级版本",
+    "active_source_removed": "当前源文件已移除",
+    "source_changed": "源文件已变更",
+    "content_changed": "目标内容已变更（路径映射或配置已更新）",
+    "last_source_removed": "最后一个源文件已移除",
+    "no_matching_source": "无匹配源文件",
+    "no_rule_matched": "未匹配任何规则",
+    "below_episode_range": "小于起始集数",
+    "above_episode_range": "超过结束集数",
+    "invalid_episode": "无法解析有效集数",
+    "lower_priority": "低于当前生效版本优先级",
+    "unchanged": "内容无变化",
+    "multiple_rules_same_target": "多条规则指向同一目标路径",
+    "existing_target_rule_mismatch": "目标路径与已记录规则不一致",
+}
+
+
+def _iso_utc(value: datetime) -> str:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC).isoformat()
+    return value.astimezone(UTC).isoformat()
+
+
+def _lookup_filter(mapping: dict[str, str], default: str | None = None) -> Callable[[object], str]:
+    def lookup(value: object) -> str:
+        text = str(value)
+        return mapping.get(text, default if default is not None else text)
+
+    return lookup
+
+
+templates.env.filters["run_status_label"] = _lookup_filter(RUN_STATUS_LABELS)
+templates.env.filters["run_status_tone"] = _lookup_filter(RUN_STATUS_TONES, "paused")
+templates.env.filters["action_type_label"] = _lookup_filter(ACTION_TYPE_LABELS)
+templates.env.filters["action_status_label"] = _lookup_filter(ACTION_STATUS_LABELS)
+templates.env.filters["reason_label"] = _lookup_filter(REASON_LABELS)
+templates.env.filters["iso_utc"] = _iso_utc
+
+
+NOTICE_COOKIE = "strmsync_notice"
+NOTICE_MESSAGES: dict[str, tuple[str, str]] = {
+    "created": ("success", "任务已创建，可立即扫描或开启定时调度。"),
+    "updated": ("success", "任务配置已更新，点击「立即扫描」或等待下次调度即可应用变更。"),
+    "scanned": ("success", "扫描已完成，可在下方查看最新运行记录。"),
+    "started": ("success", "定时调度已启动。"),
+    "paused": ("info", "定时调度已暂停。"),
+    "deleted": ("info", "任务记录已删除（媒体文件未受影响）。"),
+    "logged_out": ("info", "已退出登录。"),
+    "password_changed": ("success", "密码已更新，其他设备的登录会话已自动失效。"),
+}
+
+
+def _redirect_with_notice(url: str, notice_key: str) -> RedirectResponse:
+    response = RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
+    response.set_cookie(NOTICE_COOKIE, notice_key, max_age=30, httponly=True, samesite="lax")
+    return response
+
+
+def _consume_notice(request: Request) -> tuple[str, str] | None:
+    key = request.cookies.get(NOTICE_COOKIE)
+    return NOTICE_MESSAGES.get(key) if key else None
+
+
+def _attach_notice_clear(request: Request, response: HTMLResponse) -> HTMLResponse:
+    if NOTICE_COOKIE in request.cookies:
+        response.delete_cookie(NOTICE_COOKIE)
+    return response
+
+
+def _safe_return_url(raw: object, default: str) -> str:
+    value = str(raw or "").strip()
+    if value == "/" or (value.startswith("/tasks/") and "//" not in value):
+        return value
+    return default
+
+
+def render_error_page(
+    request: Request,
+    *,
+    status_code: int,
+    title: str,
+    message: str,
+) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        {"status_code": status_code, "title": title, "message": message},
+        status_code=status_code,
+    )
+
+
+def _runtime(request: Request) -> ApplicationRuntime:
+    return cast(ApplicationRuntime, request.app.state.runtime)
+
+
+def _new_draft() -> VersionedTaskDraft:
+    return VersionedTaskDraft(
+        task_key="",
+        source_root="",
+        destination_root="",
+        versions=(
+            RuleVersionDraft(
+                uuid4().hex,
+                "S01E%02d",
+                100,
+                (
+                    FileRuleDraft(uuid4().hex, r"\D*(\d+).*\.mp4$", OutputKind.STRM, ".strm"),
+                    FileRuleDraft(uuid4().hex, r"\D*(\d+).*\.ass$", OutputKind.COPY, ".ass"),
+                ),
+            ),
+        ),
+        create_destination_if_missing=True,
+    )
+
+
+def _parse_int(raw: object, field_label: str, *, default: int | None = None) -> int:
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        if default is not None:
+            return default
+        raise ConfigurationError((f"{field_label}不能为空。",))
+    try:
+        return int(text)
+    except ValueError as error:
+        raise ConfigurationError((f"{field_label}必须是整数。",)) from error
+
+
+async def _draft_from_request(request: Request) -> VersionedTaskDraft:
+    form = await request.form()
+    version_indexes = sorted(
+        int(key.removeprefix("version_key_"))
+        for key in form
+        if key.startswith("version_key_") and key.removeprefix("version_key_").isdigit()
+    )
+    versions: list[RuleVersionDraft] = []
+    for version_index in version_indexes:
+        prefix = f"rule_key_{version_index}_"
+        rule_indexes = sorted(
+            int(key.removeprefix(prefix))
+            for key in form
+            if key.startswith(prefix) and key.removeprefix(prefix).isdigit()
+        )
+        rules: list[FileRuleDraft] = []
+        for rule_index in rule_indexes:
+            raw_output = str(form.get(f"rule_output_{version_index}_{rule_index}", ""))
+            try:
+                output_kind = OutputKind(raw_output)
+            except ValueError as error:
+                raise ConfigurationError(
+                    (f"版本 {version_index + 1} 规则 {rule_index + 1} 的输出方式无效。",)
+                ) from error
+            rules.append(
+                FileRuleDraft(
+                    rule_key=str(form.get(f"rule_key_{version_index}_{rule_index}", "")),
+                    source_pattern=str(form.get(f"rule_pattern_{version_index}_{rule_index}", "")),
+                    output_kind=output_kind,
+                    target_suffix=str(form.get(f"rule_suffix_{version_index}_{rule_index}", "")),
+                    episode_offset=_parse_int(
+                        form.get(f"rule_offset_{version_index}_{rule_index}"),
+                        f"版本 {version_index + 1} 规则 {rule_index + 1} 的集数偏移",
+                        default=0,
+                    ),
+                )
+            )
+        versions.append(
+            RuleVersionDraft(
+                version_key=str(form.get(f"version_key_{version_index}", "")),
+                destination_template=str(form.get(f"version_template_{version_index}", "")),
+                priority=_parse_int(
+                    form.get(f"version_priority_{version_index}"),
+                    f"版本 {version_index + 1} 的优先级",
+                ),
+                rules=tuple(rules),
+            )
+        )
+    last_episode_value = str(form.get("last_episode", "")).strip()
+    mapping_indexes = sorted(
+        int(key.removeprefix("mapping_source_"))
+        for key in form
+        if key.startswith("mapping_source_") and key.removeprefix("mapping_source_").isdigit()
+    )
+    mappings = tuple(
+        PathMapping(
+            str(form.get(f"mapping_source_{index}", "")).strip(),
+            str(form.get(f"mapping_media_{index}", "")).strip(),
+        )
+        for index in mapping_indexes
+    )
+    if not mapping_indexes:
+        mapping_source = str(form.get("mapping_source", "")).strip()
+        mapping_media = str(form.get("mapping_media", "")).strip()
+        mappings = (
+            (PathMapping(mapping_source, mapping_media),)
+            if mapping_source or mapping_media
+            else ()
+        )
+    return VersionedTaskDraft(
+        task_key=str(form.get("task_key", "")),
+        source_root=str(form.get("source_root", "")),
+        destination_root=str(form.get("destination_root", "")),
+        versions=tuple(versions),
+        path_mappings=mappings,
+        first_episode=_parse_int(form.get("first_episode"), "首集"),
+        last_episode=(
+            _parse_int(last_episode_value, "末集") if last_episode_value else None
+        ),
+        create_destination_if_missing=form.get("create_destination_if_missing") == "on",
+    )
+
+
+def _roots_locked(request: Request, task_id: int | None) -> bool:
+    if task_id is None:
+        return False
+    with suppress(TaskNotFoundError):
+        return _runtime(request).overviews.get(task_id).managed_target_count > 0
+    return False
+
+
+def _form_context(
+    request: Request,
+    draft: VersionedTaskDraft,
+    **extra: object,
+) -> dict[str, object]:
+    directories = _runtime(request).directories
+    raw_task_id = extra.get("task_id")
+    task_id = raw_task_id if isinstance(raw_task_id, int) else None
+    return {
+        "draft": draft,
+        "source_roots": directories.roots(DirectoryScope.SOURCE),
+        "destination_roots": directories.roots(DirectoryScope.DESTINATION),
+        "roots_locked": _roots_locked(request, task_id),
+        **extra,
+    }
+
+
+def _preview_token(request: Request, preparation: TaskPreparation, task_id: int | None) -> str:
+    reviewed = (task_id, preparation.draft, preparation.destination.status, preparation.plan)
+    return hmac.digest(request.app.state.preview_key, repr(reviewed).encode(), "sha256").hex()
+
+
+def _reviewed_preview(
+    request: Request, token: str, task_id: int | None
+) -> Callable[[TaskPreparation], None]:
+    def verify(preparation: TaskPreparation) -> None:
+        expected = _preview_token(request, preparation, task_id)
+        if not hmac.compare_digest(token.encode(), expected.encode()):
+            raise ConfirmationRequiredError("Preview changed. Generate a new dry-run preview.")
+
+    return verify
+
+
+def _prepared_form(
+    request: Request,
+    draft: VersionedTaskDraft,
+    preparation: TaskPreparation,
+    task_id: int | None = None,
+    *,
+    status_code: int = 200,
+) -> HTMLResponse:
+    token = _preview_token(request, preparation, task_id) if preparation.valid else ""
+    return templates.TemplateResponse(
+        request,
+        "task_form.html",
+        _form_context(
+            request,
+            draft,
+            task_id=task_id,
+            preparation=preparation,
+            review_required=status_code == 409,
+            plan=plan_response(preparation.plan) if preparation.plan else None,
+            preview_token=token,
+        ),
+        status_code=status_code,
+    )
+
+
+def _auth_manager(request: Request) -> SessionAuthManager | None:
+    return cast(SessionAuthManager | None, getattr(request.app.state, "auth", None))
+
+
+def _client_key(request: Request) -> str:
+    return request.client.host if request.client is not None else "unknown"
+
+
+@router.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request) -> Response:
+    auth = _auth_manager(request)
+    next_url = safe_next_path(request.query_params.get("next"))
+    if auth is None or getattr(request.state, "auth_user", None):
+        return RedirectResponse(next_url, status_code=status.HTTP_303_SEE_OTHER)
+    notice = _consume_notice(request)
+    response = templates.TemplateResponse(
+        request,
+        "login.html",
+        {"next_url": next_url, "notice": notice, "error": None, "username": ""},
+    )
+    return _attach_notice_clear(request, response)
+
+
+@router.post("/login")
+async def login_submit(request: Request) -> Response:
+    auth = _auth_manager(request)
+    if auth is None:
+        return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
+    form = await request.form()
+    username = str(form.get("username", "")).strip()
+    password = str(form.get("password", ""))
+    next_url = safe_next_path(str(form.get("next", "")))
+    client_key = _client_key(request)
+
+    retry_after = auth.rate_limiter.retry_after(client_key)
+    if retry_after > 0:
+        response = templates.TemplateResponse(
+            request,
+            "login.html",
+            {
+                "next_url": next_url,
+                "notice": None,
+                "error": f"登录尝试过于频繁，请 {retry_after} 秒后再试。",
+                "username": username,
+            },
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+        response.headers["Retry-After"] = str(retry_after)
+        return response
+
+    if not auth.verify_credentials(username, password):
+        auth.rate_limiter.record_failure(client_key)
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            {
+                "next_url": next_url,
+                "notice": None,
+                "error": "用户名或密码错误。",
+                "username": username,
+            },
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    auth.rate_limiter.reset(client_key)
+    destination = "/account/password" if auth.must_change_password else next_url
+    redirect = RedirectResponse(destination, status_code=status.HTTP_303_SEE_OTHER)
+    redirect.set_cookie(
+        SESSION_COOKIE_NAME,
+        auth.create_token(),
+        max_age=auth.session_ttl_seconds,
+        httponly=True,
+        samesite="lax",
+        secure=auth.cookie_secure,
+        path="/",
+    )
+    return redirect
+
+
+@router.get("/account/password", response_class=HTMLResponse)
+async def change_password_page(request: Request) -> Response:
+    auth = _auth_manager(request)
+    if auth is None:
+        return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
+    return templates.TemplateResponse(
+        request,
+        "change_password.html",
+        {
+            "must_change": auth.must_change_password,
+            "mutable": auth.mutable,
+            "username": auth.username,
+            "error": None,
+        },
+    )
+
+
+@router.post("/account/password")
+async def change_password_submit(request: Request) -> Response:
+    auth = _auth_manager(request)
+    if auth is None:
+        return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
+    if not auth.mutable:
+        return templates.TemplateResponse(
+            request,
+            "change_password.html",
+            {
+                "must_change": False,
+                "mutable": False,
+                "username": auth.username,
+                "error": "当前使用配置文件静态凭证，请在配置文件或环境变量中修改密码。",
+            },
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    form = await request.form()
+    username = str(form.get("username", auth.username)).strip()
+    current_password = str(form.get("current_password", ""))
+    new_password = str(form.get("new_password", ""))
+    confirm_password = str(form.get("confirm_password", ""))
+    try:
+        updated = _runtime(request).auth.change_password(
+            current_password=current_password,
+            new_password=new_password,
+            confirm_password=confirm_password,
+            new_username=username,
+        )
+    except PasswordChangeError as error:
+        return templates.TemplateResponse(
+            request,
+            "change_password.html",
+            {
+                "must_change": auth.must_change_password,
+                "mutable": True,
+                "username": username or auth.username,
+                "error": str(error),
+            },
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    auth.update_credentials(
+        username=updated.username,
+        password_hash=updated.password_hash,
+        session_secret=updated.session_secret,
+        must_change_password=updated.must_change_password,
+    )
+    response = _redirect_with_notice("/", "password_changed")
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        auth.create_token(),
+        max_age=auth.session_ttl_seconds,
+        httponly=True,
+        samesite="lax",
+        secure=auth.cookie_secure,
+        path="/",
+    )
+    return response
+
+
+@router.post("/logout")
+async def logout(request: Request) -> RedirectResponse:
+    auth = _auth_manager(request)
+    if auth is None:
+        return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
+    response = _redirect_with_notice("/login", "logged_out")
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return response
+
+
+@router.get("/", response_class=HTMLResponse)
+async def dashboard(request: Request) -> HTMLResponse:
+    overviews = _runtime(request).overviews.list()
+    running_count = sum(
+        1 for item in overviews if item.schedule is not None and item.schedule.enabled
+    )
+    issue_count = sum(
+        1
+        for item in overviews
+        if item.latest_run is not None
+        and item.latest_run.status.value in {"failed", "conflict"}
+    )
+    target_total = sum(item.managed_target_count for item in overviews)
+    notice = _consume_notice(request)
+    response = templates.TemplateResponse(
+        request,
+        "dashboard.html",
+        {
+            "overviews": overviews,
+            "stats": {
+                "total": len(overviews),
+                "running": running_count,
+                "paused": len(overviews) - running_count,
+                "issues": issue_count,
+                "targets": target_total,
+            },
+            "notice": notice,
+        },
+    )
+    return _attach_notice_clear(request, response)
+
+
+@router.get("/tasks/new", response_class=HTMLResponse)
+async def new_task(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request, "task_form.html", _form_context(request, _new_draft())
+    )
+
+
+@router.get("/tasks/{task_id}/edit", response_class=HTMLResponse)
+async def edit_task(task_id: int, request: Request) -> HTMLResponse:
+    task = _runtime(request).tasks.get_task(task_id)
+    draft = expand_flat_config(
+        TaskDraft(task.config, task.create_destination_if_missing)
+    )
+    return templates.TemplateResponse(
+        request,
+        "task_form.html",
+        _form_context(request, draft, task_id=task_id),
+    )
+
+
+@router.post("/tasks/validate-step/{step}")
+async def validate_step(step: int, request: Request) -> JSONResponse:
+    form = await request.form()
+    errors: list[str] = []
+    runtime = _runtime(request)
+    directories = runtime.directories
+    task_key = str(form.get("task_key", "")).strip()
+    source_root = str(form.get("source_root", ""))
+    destination_root = str(form.get("destination_root", ""))
+    raw_editing_id = str(form.get("editing_task_id", "")).strip()
+    editing_task_id = int(raw_editing_id) if raw_editing_id.isdigit() else None
+
+    source = directories.validate_source(Path(source_root))
+    destination = directories.validate_destination(Path(destination_root))
+    if not task_key:
+        errors.append("任务标识不能为空。")
+    elif editing_task_id is None:
+        with suppress(TaskNotFoundError):
+            runtime.tasks.get_task_by_key(task_key)
+            errors.append(f"任务标识“{task_key}”已存在，请更换其他标识。")
+    else:
+        with suppress(TaskNotFoundError):
+            overview = runtime.overviews.get(editing_task_id)
+            if overview.task.config.task_key != task_key:
+                errors.append("编辑已有任务时不能修改任务标识。")
+            if overview.managed_target_count > 0:
+                if overview.task.config.source_root != source_root:
+                    errors.append("该任务已有同步记录，不能修改源目录。")
+                if overview.task.config.destination_root != destination_root:
+                    errors.append("该任务已有同步记录，不能修改目标目录。")
+
+    if source.status is PathStatus.INVALID:
+        errors.append(source.reason or "源目录不可用。")
+    if destination.status is PathStatus.INVALID:
+        errors.append(destination.reason or "目标目录不可用。")
+    elif (
+        destination.status is PathStatus.CREATABLE
+        and form.get("create_destination_if_missing") != "on"
+    ):
+        errors.append("目标目录不存在，请允许创建目录或选择已有目录。")
+
+    raw_first = str(form.get("first_episode", "")).strip()
+    raw_last = str(form.get("last_episode", "")).strip()
+    try:
+        first_ep = _parse_int(raw_first, "首集")
+        last_ep = _parse_int(raw_last, "末集") if raw_last else None
+    except ConfigurationError as error:
+        errors.extend(error.errors)
+    else:
+        if first_ep < 0:
+            errors.append("首集不能小于 0。")
+        if last_ep is not None and last_ep < first_ep:
+            errors.append("末集不能小于首集。")
+
+    if step >= 2 and not errors:
+        try:
+            draft = await _draft_from_request(request)
+            flatten_versioned_config(replace(draft, path_mappings=()) if step == 2 else draft)
+        except ConfigurationError as error:
+            errors.extend(error.errors)
+        except (KeyError, ValueError):
+            errors.append("表单字段无效，请检查规则、集数和优先级。")
+    return JSONResponse({"errors": errors}, status_code=400 if errors else 200)
+
+
+@router.post("/tasks/prepare", response_class=HTMLResponse)
+async def prepare_task(request: Request) -> HTMLResponse:
+    draft = _new_draft()
+    try:
+        draft = await _draft_from_request(request)
+        preparation = _runtime(request).tasks.prepare_create(
+            flatten_versioned_config(draft)
+        )
+    except ConfigurationError as error:
+        return templates.TemplateResponse(
+            request,
+            "task_form.html",
+            _form_context(request, draft, form_errors=error.errors),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    return _prepared_form(request, draft, preparation)
+
+
+@router.post("/tasks/{task_id}/prepare", response_class=HTMLResponse)
+async def prepare_task_update(task_id: int, request: Request) -> HTMLResponse:
+    draft: VersionedTaskDraft | None = None
+    try:
+        draft = await _draft_from_request(request)
+        preparation = _runtime(request).tasks.prepare_update(
+            task_id, flatten_versioned_config(draft)
+        )
+    except ConfigurationError as error:
+        if draft is None:
+            draft = _new_draft()
+            with suppress(TaskNotFoundError):
+                existing = _runtime(request).tasks.get_task(task_id)
+                draft = expand_flat_config(
+                    TaskDraft(existing.config, existing.create_destination_if_missing)
+                )
+        return templates.TemplateResponse(
+            request,
+            "task_form.html",
+            _form_context(
+                request,
+                draft,
+                form_errors=error.errors,
+                task_id=task_id,
+            ),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    return _prepared_form(request, draft, preparation, task_id)
+
+
+@router.post("/tasks/create")
+async def create_task(request: Request) -> Response:
+    form = await request.form()
+    tasks = _runtime(request).tasks
+    draft = _new_draft()
+    try:
+        draft = await _draft_from_request(request)
+        config = flatten_versioned_config(draft)
+    except ConfigurationError as error:
+        return templates.TemplateResponse(
+            request,
+            "task_form.html",
+            _form_context(request, draft, form_errors=error.errors),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    token = str(form.get("preview_token", ""))
+    try:
+        task = tasks.create_task(
+            config,
+            confirmed=True,
+            confirm_destination_creation=form.get("confirm_destination_creation") == "on",
+            verify_preparation=_reviewed_preview(request, token, None),
+        )
+    except (ConfirmationRequiredError, TaskPreparationError):
+        return _prepared_form(request, draft, tasks.prepare_create(config), status_code=409)
+    return _redirect_with_notice(f"/tasks/{task.id}", "created")
+
+
+@router.post("/tasks/{task_id}/update")
+async def update_task(task_id: int, request: Request) -> Response:
+    form = await request.form()
+    tasks = _runtime(request).tasks
+    draft: VersionedTaskDraft | None = None
+    try:
+        draft = await _draft_from_request(request)
+        config = flatten_versioned_config(draft)
+    except ConfigurationError as error:
+        if draft is None:
+            existing = tasks.get_task(task_id)
+            draft = expand_flat_config(
+                TaskDraft(existing.config, existing.create_destination_if_missing)
+            )
+        return templates.TemplateResponse(
+            request,
+            "task_form.html",
+            _form_context(request, draft, form_errors=error.errors, task_id=task_id),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    token = str(form.get("preview_token", ""))
+    try:
+        task = tasks.update_task(
+            task_id,
+            config,
+            confirmed=True,
+            confirm_destination_creation=form.get("confirm_destination_creation") == "on",
+            verify_preparation=_reviewed_preview(request, token, task_id),
+        )
+    except (ConfirmationRequiredError, TaskPreparationError, UnsafeTaskUpdateError):
+        preparation = tasks.prepare_update(task_id, config)
+        return _prepared_form(request, draft, preparation, task_id, status_code=409)
+    return _redirect_with_notice(f"/tasks/{task.id}", "updated")
+
+
+@router.get("/tasks/{task_id}", response_class=HTMLResponse)
+async def task_detail(task_id: int, request: Request) -> HTMLResponse:
+    runtime = _runtime(request)
+    overview = runtime.overviews.get(task_id)
+    versioned = expand_flat_config(
+        TaskDraft(overview.task.config, overview.task.create_destination_if_missing)
+    )
+    notice = _consume_notice(request)
+    response = templates.TemplateResponse(
+        request,
+        "task_detail.html",
+        {
+            "overview": overview,
+            "versions": versioned.versions,
+            "history": runtime.sync.get_history(task_id),
+            "sidebar_tasks": runtime.overviews.list(),
+            "notice": notice,
+        },
+    )
+    return _attach_notice_clear(request, response)
+
+
+@router.get("/tasks/{task_id}/preview", response_class=HTMLResponse)
+async def task_preview(task_id: int, request: Request) -> HTMLResponse:
+    runtime = _runtime(request)
+    preview = runtime.sync.preview(task_id)
+    return templates.TemplateResponse(
+        request,
+        "task_preview.html",
+        {
+            "task": preview.task,
+            "plan": plan_response(preview.plan),
+            "sidebar_tasks": runtime.overviews.list(),
+        },
+    )
+
+
+@router.post("/tasks/{task_id}/scan")
+async def scan_task(task_id: int, request: Request) -> RedirectResponse:
+    form = await request.form()
+    await _runtime(request).scheduler.scan_now(task_id)
+    return _redirect_with_notice(
+        _safe_return_url(form.get("next"), f"/tasks/{task_id}"), "scanned"
+    )
+
+
+@router.post("/tasks/{task_id}/schedule/start")
+async def start_task(task_id: int, request: Request) -> RedirectResponse:
+    form = await request.form()
+    interval_seconds = int(str(form.get("interval_seconds", 1800)))
+    await _runtime(request).scheduler.start(task_id, interval_seconds)
+    return _redirect_with_notice(
+        _safe_return_url(form.get("next"), f"/tasks/{task_id}"), "started"
+    )
+
+
+@router.post("/tasks/{task_id}/schedule/pause")
+async def pause_task(task_id: int, request: Request) -> RedirectResponse:
+    form = await request.form()
+    await _runtime(request).scheduler.pause(task_id)
+    return _redirect_with_notice(
+        _safe_return_url(form.get("next"), f"/tasks/{task_id}"), "paused"
+    )
+
+
+@router.post("/tasks/{task_id}/delete")
+async def delete_task(task_id: int, request: Request) -> RedirectResponse:
+    runtime = _runtime(request)
+    with suppress(ScheduleNotFoundError):
+        await runtime.scheduler.pause(task_id)
+    runtime.tasks.delete_task(task_id)
+    return _redirect_with_notice("/", "deleted")
+
+
+@router.get("/tasks/{task_id}/events")
+async def task_events(task_id: int, request: Request) -> StreamingResponse:
+    runtime = _runtime(request)
+    runtime.tasks.get_task(task_id)
+
+    async def events() -> AsyncIterator[str]:
+        previous_status = ""
+        previous_history = None
+        previous_targets = None
+        history_template = templates.env.get_template("run_history.html")
+        targets_template = templates.env.get_template("managed_targets.html")
+        heartbeat = 0
+        while not await request.is_disconnected():
+            try:
+                overview = runtime.overviews.get(task_id)
+                history = runtime.sync.get_history(task_id)
+            except TaskNotFoundError:
+                yield "event: removed\ndata: {}\n\n"
+                return
+            next_run_iso = (
+                _iso_utc(overview.schedule.next_run_at)
+                if overview.schedule
+                and overview.schedule.enabled
+                and overview.schedule.next_run_at
+                else None
+            )
+            status_payload = json.dumps(
+                {
+                    "enabled": bool(
+                        overview.schedule and overview.schedule.enabled
+                    ),
+                    "latest_run_id": (
+                        overview.latest_run.id if overview.latest_run else None
+                    ),
+                    "latest_status": (
+                        overview.latest_run.status.value
+                        if overview.latest_run
+                        else None
+                    ),
+                    "managed_target_count": overview.managed_target_count,
+                    "interval_seconds": (
+                        overview.schedule.interval_seconds
+                        if overview.schedule
+                        else None
+                    ),
+                    "next_run_at": next_run_iso,
+                }
+            )
+            if status_payload != previous_status:
+                yield f"event: task\ndata: {status_payload}\n\n"
+                previous_status = status_payload
+            if history != previous_history:
+                markup = history_template.render(history=history)
+                yield f"event: history\ndata: {json.dumps(markup)}\n\n"
+                previous_history = history
+            if overview.managed_targets != previous_targets:
+                targets_markup = targets_template.render(
+                    managed_targets=overview.managed_targets
+                )
+                yield f"event: targets\ndata: {json.dumps(targets_markup)}\n\n"
+                previous_targets = overview.managed_targets
+            if heartbeat % 10 == 0:
+                yield ": keepalive\n\n"
+            heartbeat += 1
+            await asyncio.sleep(2)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

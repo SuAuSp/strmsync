@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · StrmSync</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/app.css') }}?v={{ static_version('app.css') }}">
+  <script>try{const t=localStorage.getItem("strmsync-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch{}</script>
+  <script src="{{ url_for('static', path='/app.js') }}?v={{ static_version('app.js') }}" defer></script>
+</head>
+<body class="login-body">
+  <div class="login-topbar">
+    <button type="button" id="theme-toggle" class="icon-button" aria-label="切换浅色或深色主题">自动</button>
+  </div>
+  <main class="login-shell">
+    <section class="login-card">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+        </span>
+        <div>
+          <h1>StrmSync</h1>
+          <p class="muted">请使用管理员账号登录管理面板</p>
+        </div>
+      </div>
+      {% if notice %}
+      <div class="notice notice-{{ notice[0] }}" role="status" data-notice>
+        <span>{{ notice[1] }}</span>
+        <button type="button" class="notice-close" aria-label="关闭提示">×</button>
+      </div>
+      {% endif %}
+      {% if error %}
+      <p class="login-error" role="alert">{{ error }}</p>
+      {% endif %}
+      <form method="post" action="/login" class="login-form" data-busy="登录中…">
+        <input type="hidden" name="next" value="{{ next_url }}">
+        <label>用户名
+          <input name="username" type="text" required autocomplete="username" autofocus value="{{ username or '' }}" placeholder="admin">
+        </label>
+        <label>密码
+          <input name="password" type="password" required autocomplete="current-password" placeholder="请输入密码">
+        </label>
+        <button type="submit" class="primary-action login-submit">登录</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

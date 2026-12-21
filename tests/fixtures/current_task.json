@@ -1,0 +1,40 @@
+{
+    "source_dir": "/media/downloads/anime/末日后酒店 (BDRip;简日内嵌)【喵萌奶茶屋】",
+    "dest_dir": "/media/library/ANIME/末日后酒店 (2025)/S01",
+    "interval": 3,
+    "first_episode": 1,
+    "last_episode": 100,
+    "is_testing": true,
+    "naming_list": [
+        {
+            "src": [
+                [
+                    ".strm",
+                    "\\[Nekomoe kissaten\\]\\[Apocalypse Hotel\\]\\[(\\d{2}).*mp4"
+                ]
+            ],
+            "dest": "S01E%02d - 简日内嵌★喵萌奶茶屋",
+            "episode_offset": 0
+        }
+    ],
+    "matching_cases": [
+        {
+            "filename": "[Nekomoe kissaten][Apocalypse Hotel][01][BDRip][1080p].mp4",
+            "episode": 1,
+            "target_name": "S01E01 - 简日内嵌★喵萌奶茶屋.strm",
+            "strm_content": "/videos/anime/末日后酒店 (BDRip;简日内嵌)【喵萌奶茶屋】/[Nekomoe kissaten][Apocalypse Hotel][01][BDRip][1080p].mp4"
+        },
+        {
+            "filename": "[Nekomoe kissaten][Apocalypse Hotel][12][BDRip][1080p].mp4",
+            "episode": 12,
+            "target_name": "S01E12 - 简日内嵌★喵萌奶茶屋.strm",
+            "strm_content": "/videos/anime/末日后酒店 (BDRip;简日内嵌)【喵萌奶茶屋】/[Nekomoe kissaten][Apocalypse Hotel][12][BDRip][1080p].mp4"
+        }
+    ],
+    "ignored_filenames": [
+        "[Nekomoe kissaten][Apocalypse Hotel][SP][BDRip][1080p].mp4",
+        "Apocalypse Hotel - 01.mkv",
+        "readme.txt"
+    ]
+}
+

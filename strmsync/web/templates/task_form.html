@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}{% if task_id %}编辑{% else %}创建{% endif %}任务 · StrmSync{% endblock %}
+{% block content %}
+<div class="page-heading"><div><a class="back-link" href="{% if task_id %}/tasks/{{ task_id }}{% else %}/{% endif %}">← 返回{% if task_id %}任务详情{% else %}任务总览{% endif %}</a><h1>{% if task_id %}编辑{% else %}创建{% endif %}同步任务</h1><p>填写配置后先生成 dry-run 预览，确认前不会创建目录或写入文件。</p></div></div>
+{% if form_errors %}<section class="panel errors" role="alert"><strong>配置未通过验证</strong><ul>{% for error in form_errors %}<li>{{ error }}</li>{% endfor %}</ul></section>{% endif %}
+<ol class="steps"><li data-step-target="1">基础信息与目录</li><li data-step-target="2">资源版本与规则</li><li data-step-target="3">路径与安全</li><li data-step-target="4">预览确认</li></ol>
+<form id="task-form" data-initial-step="{% if preparation %}4{% else %}1{% endif %}" method="post" data-preview-url="{% if task_id %}/tasks/{{ task_id }}/prepare{% else %}/tasks/prepare{% endif %}" action="{% if preparation and preparation.valid %}{% if task_id %}/tasks/{{ task_id }}/update{% else %}/tasks/create{% endif %}{% else %}{% if task_id %}/tasks/{{ task_id }}/prepare{% else %}/tasks/prepare{% endif %}{% endif %}">
+  {% if task_id %}<input type="hidden" name="editing_task_id" value="{{ task_id }}">{% endif %}
+  <section class="panel form-section" data-step-panel="1"><h2 tabindex="-1">1. 基础信息与目录</h2>{% if roots_locked %}<p class="info-banner">该任务已存在同步记录，源目录与目标目录已锁定不可修改；如需变更根目录，请新建任务。</p>{% endif %}<div class="form-grid">
+    <label>任务标识<input name="task_key" required value="{{ draft.task_key }}" {% if task_id %}readonly{% endif %} placeholder="例如 show-s01"></label>
+    <label>首集<input name="first_episode" type="number" min="0" required value="{{ draft.first_episode }}"></label>
+    <label class="wide">源视频目录<span class="path-control"><input id="source-root" name="source_root" required readonly value="{{ draft.source_root }}" placeholder="请通过目录选择器选择"><button type="button" data-directory-picker="source" data-target="source-root" {% if roots_locked %}disabled{% endif %}>选择目录</button></span><small>源目录只能通过服务器目录选择器填写。</small></label>
+    <label class="wide">Emby 目标目录<span class="path-control"><input id="destination-root" aria-describedby="destination-status" name="destination_root" required value="{{ draft.destination_root }}" list="destination-roots" {% if roots_locked %}readonly{% endif %} placeholder="选择已有目录，或输入允许范围内的新目录"><button type="button" data-directory-picker="destination" data-target="destination-root" {% if roots_locked %}disabled{% endif %}>辅助选择</button></span><datalist id="destination-roots">{% for root in destination_roots %}<option value="{{ root.path }}">{% endfor %}</datalist><small>选择后仍可修改，也可填写允许范围内尚不存在的目录。<span id="destination-status" role="status"></span></small></label>
+    <label>末集<input name="last_episode" type="number" min="0" value="{{ draft.last_episode if draft.last_episode is not none else '' }}" placeholder="留空表示不限"></label>
+    <label class="check" id="create-destination-field"><input name="create_destination_if_missing" type="checkbox" {% if draft.create_destination_if_missing %}checked{% endif %}>允许创建合法但不存在的目标目录</label>
+  </div></section>
+  <section class="form-section form-section-bare" data-step-panel="2">
+    <div class="section-heading step2-heading">
+      <div>
+        <h2 tabindex="-1">2. 资源版本与文件规则</h2>
+        <p class="muted">按字幕组或发布来源拆分版本，高优先级版本会覆盖低优先级同名目标。</p>
+      </div>
+      <button type="button" class="primary-action" data-add-version>＋ 添加版本</button>
+    </div>
+    <details class="step-help">
+      <summary>填写说明与示例</summary>
+      <ul>
+        <li><strong>共享目标模板</strong>：例如 <code>S01E%02d</code>，第 3 集生成 <code>S01E03</code> 后再追加规则后缀。</li>
+        <li><strong>共享优先级</strong>：数值越大越优先；同一目标路径下相同优先级的不同规则会产生冲突。</li>
+        <li><strong>源文件正则</strong>：用第一个括号 <code>(\d+)</code> 捕获集数，例如 <code>Show-(\d+)\.mp4$</code>。</li>
+        <li><strong>输出方式与偏移</strong>：视频选 <code>STRM</code>（写路径），字幕选 <code>复制</code>；输出集数 = 捕获集数 + 偏移量。</li>
+      </ul>
+    </details>
+    <div id="versions">
+    {% for version in draft.versions %}{% set vi = loop.index0 %}
+    <section class="version-group">
+      <div class="version-title">
+        <span class="version-badge">版本 <span data-version-number>{{ loop.index }}</span></span>
+        <span class="version-rule-count" data-version-rule-count>{{ version.rules|length }} 条规则</span>
+      </div>
+      <button class="remove-button ghost-danger" type="button" data-remove-version>删除版本</button>
+      <input type="hidden" name="version_key_{{ vi }}" value="{{ version.version_key }}">
+      <div class="version-shared">
+        <label class="template-field">共享目标模板<input name="version_template_{{ vi }}" required value="{{ version.destination_template }}" placeholder="例如 S01E%02d"></label>
+        <label class="priority-field">共享优先级<input name="version_priority_{{ vi }}" type="number" value="{{ version.priority }}"></label>
+        <div class="template-preview" aria-live="polite">
+          <span>生成示例</span>
+          <code data-template-preview>第 1 集 → S01E01.strm</code>
+        </div>
+      </div>
+      <div class="rules-list" data-rules>{% for rule in version.rules %}{% set ri = loop.index0 %}<div class="rule-group"><div class="rule-heading"><strong>规则 <span data-rule-number>{{ loop.index }}</span></strong><button type="button" class="ghost-danger" data-remove-rule>删除</button></div><input type="hidden" name="rule_key_{{ vi }}_{{ ri }}" value="{{ rule.rule_key }}"><div class="rule-grid">
+        <label class="rule-pattern-field">源文件正则<span class="pattern-input-row"><input name="rule_pattern_{{ vi }}_{{ ri }}" required value="{{ rule.source_pattern }}" placeholder="例如 Show-(\d+)\.mp4$"></span></label>
+        <label>输出方式<select name="rule_output_{{ vi }}_{{ ri }}"><option value="strm" {% if rule.output_kind.value == 'strm' %}selected{% endif %}>STRM</option><option value="copy" {% if rule.output_kind.value == 'copy' %}selected{% endif %}>复制</option></select></label>
+        <label>目标后缀<input name="rule_suffix_{{ vi }}_{{ ri }}" required value="{{ rule.target_suffix }}" placeholder=".strm / .ass"></label>
+        <label>集数偏移<input name="rule_offset_{{ vi }}_{{ ri }}" type="number" value="{{ rule.episode_offset }}"></label>
+      </div></div>{% endfor %}</div>
+      <div class="version-footer">
+        <button type="button" class="compact-button" data-add-rule>＋ 添加文件规则</button>
+        <div class="quick-add-presets" data-quick-presets>
+          <span class="muted">快速新增：</span>
+          <button type="button" class="chip-button" data-preset="mp4">MP4</button>
+          <button type="button" class="chip-button" data-preset="mkv">MKV</button>
+          <button type="button" class="chip-button" data-preset="ass">ASS 字幕</button>
+          <button type="button" class="chip-button" data-preset="srt">SRT 字幕</button>
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+    </div>
+  </section>
+  <section class="panel form-section" data-step-panel="3"><div class="section-heading"><h2 tabindex="-1">3. 路径映射与安全</h2><button type="button" data-add-mapping>＋ 添加映射</button></div><div id="mappings">{% for mapping in draft.path_mappings %}<div class="mapping-row"><label>服务器源前缀<input name="mapping_source_{{ loop.index0 }}" value="{{ mapping.source_prefix }}"></label><label>媒体服务器前缀<input name="mapping_media_{{ loop.index0 }}" value="{{ mapping.media_prefix }}"></label><button type="button" data-remove-mapping>删除</button></div>{% endfor %}</div><small>路径映射只改变 .strm 文件中的路径，不会移动源文件。</small><p class="warning">删除只针对 StrmSync 明确管理的目标文件，不会连带删除 NFO、图片或其他未知文件。</p></section>
+  <section class="panel form-section" data-step-panel="4">
+    <h2 tabindex="-1">4. 预览确认</h2>
+    {% if preparation %}
+      <div data-reviewed-plan>
+      {% if review_required %}<p class="warning" role="alert">请检查当前预览，并重新确认提交。</p>{% endif %}
+      {% if preparation.errors %}<ul class="errors" role="alert">{% for error in preparation.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+      {% if plan %}{% include "plan_details.html" %}{% endif %}
+      {% if preparation.valid %}
+        <input type="hidden" name="preview_token" value="{{ preview_token }}">
+        {% if preparation.destination.status.value == "creatable" %}
+        <label class="check"><input name="confirm_destination_creation" type="checkbox" required>确认创建目标目录</label>
+        {% endif %}
+      {% endif %}
+      </div>
+    {% else %}
+      <p>请确认以下配置摘要，点击下方“生成 dry-run 预览”后检查同步计划，确认前不会创建目录或写入文件。</p>
+      <dl class="details draft-summary" id="draft-summary"></dl>
+    {% endif %}
+  </section>
+  <p class="errors" id="step-error" role="alert"></p>
+  <footer class="form-footer">
+  <div class="step-actions" hidden><button type="button" data-step-back>上一步</button><button class="primary-action" type="button" data-step-next>下一步</button></div>
+  <div class="form-actions"><a href="/">取消</a>{% if preparation and preparation.valid %}<button type="submit" formaction="{% if task_id %}/tasks/{{ task_id }}/prepare{% else %}/tasks/prepare{% endif %}" formnovalidate>重新生成预览</button>{% endif %}<button class="primary-action" type="submit">{% if preparation and preparation.valid %}确认{% if task_id %}更新{% else %}创建{% endif %}任务{% else %}生成 dry-run 预览{% endif %}</button></div>
+  </footer>
+</form>
+<dialog id="directory-dialog" aria-labelledby="directory-title"><form method="dialog"><div class="dialog-heading"><h2 id="directory-title">选择服务器目录</h2><button value="cancel" aria-label="关闭">×</button></div></form><div class="browser-toolbar"><button type="button" id="directory-parent">← 上一级</button><code id="directory-current"></code></div><nav id="directory-breadcrumbs" class="directory-breadcrumbs" aria-label="目录路径"></nav><input id="directory-filter" class="directory-filter" type="search" placeholder="输入关键词筛选当前目录…"><div id="directory-list" class="directory-list"></div><div class="dialog-actions"><button type="button" id="directory-select" class="primary-action">选择当前目录</button></div></dialog>
+{% endblock %}

@@ -1,0 +1,24 @@
+name: strmsync
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.13
+  - pip>=25
+  - setuptools>=75
+  - alembic>=1.14
+  - fastapi>=0.115
+  - httpx>=0.28
+  - jinja2>=3.1
+  - pydantic>=2.10
+  - python-multipart>=0.0.20
+  - pyyaml>=6.0
+  - sqlalchemy>=2.0
+  - uvicorn>=0.34
+  - pytest>=8.3
+  - ruff>=0.9
+  - mypy>=1.14
+  - pip:
+      - -e .
+      - types-PyYAML>=6.0

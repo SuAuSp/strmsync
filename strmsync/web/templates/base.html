@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}StrmSync{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/app.css') }}?v={{ static_version('app.css') }}">
+  <script>try{const t=localStorage.getItem("strmsync-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch{}</script>
+  <script src="{{ url_for('static', path='/app.js') }}?v={{ static_version('app.js') }}" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner{% if has_sidebar %} topbar-fluid{% endif %}">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+        </span>
+        <span>StrmSync</span>
+      </a>
+      <div class="topbar-actions">
+        <span id="health-indicator" class="health" role="status"><span class="health-dot" aria-hidden="true"></span><span class="health-text">服务运行中</span></span>
+        <button type="button" id="theme-toggle" class="icon-button" aria-label="切换浅色或深色主题">主题：自动</button>
+        {% if request.state.auth_user %}
+        {% if request.state.auth_mutable %}
+        <a href="/account/password" class="user-pill user-pill-link" title="账号与修改密码">{{ request.state.auth_user }}</a>
+        {% else %}
+        <span class="user-pill" title="当前登录用户">{{ request.state.auth_user }}</span>
+        {% endif %}
+        <form method="post" action="/logout" class="logout-form">
+          <button type="submit" class="icon-button" title="退出登录">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span>退出</span>
+          </button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+  <div class="shell{% if has_sidebar %} shell-with-sidebar{% else %} shell-no-sidebar{% endif %}">
+    {% if has_sidebar %}
+    <aside class="sidebar" aria-label="任务列表">{% block sidebar %}{% endblock %}</aside>
+    {% endif %}
+    <main>
+      {% if notice %}
+      <div class="notice notice-{{ notice[0] }}" role="status" data-notice>
+        <span>{{ notice[1] }}</span>
+        <button type="button" class="notice-close" aria-label="关闭提示">×</button>
+      </div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="dialog-heading">
+      <h2 id="confirm-title">确认操作</h2>
+      <button type="button" class="ghost-icon-btn" data-confirm-cancel aria-label="关闭">×</button>
+    </div>
+    <p id="confirm-message" class="muted"></p>
+    <div class="dialog-actions">
+      <button type="button" data-confirm-cancel>取消</button>
+      <button type="button" id="confirm-accept" class="danger-button">确认继续</button>
+    </div>
+  </dialog>
+</body>
+</html>

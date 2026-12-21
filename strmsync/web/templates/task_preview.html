@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% set has_sidebar = true %}
+{% block title %}同步预览 · StrmSync{% endblock %}
+{% block sidebar %}{% with current_task_id=task.id %}{% include "task_sidebar.html" %}{% endwith %}{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><a class="back-link" href="/tasks/{{ task.id }}">← 返回任务详情</a><h1>{{ task.config.task_key }} · dry-run 预览</h1></div>
+</div>
+<section class="panel">{% include "plan_details.html" %}</section>
+{% endblock %}

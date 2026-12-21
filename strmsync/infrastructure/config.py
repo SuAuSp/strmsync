@@ -1,0 +1,272 @@
+"""YAML configuration adapter for single-run stage-2 commands."""
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, cast
+
+import yaml
+
+from strmsync.domain import NamingRule, OutputKind, PathMapping, TaskConfig
+from strmsync.domain.validation import validate_task
+from strmsync.infrastructure.filesystem import AllowedRoots
+from strmsync.infrastructure.security import is_valid_password_hash
+
+
+class ConfigurationFileError(ValueError):
+    """Raised when a YAML task file cannot be converted to typed models."""
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedTask:
+    task: TaskConfig
+    allowed_roots: AllowedRoots
+    create_destination_if_missing: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AuthSettings:
+    username: str = "admin"
+    password_hash: str | None = None
+    session_secret: str | None = None
+    session_ttl_seconds: int = 604800
+    cookie_secure: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AppSettings:
+    database_path: Path
+    allowed_roots: AllowedRoots
+    auth: AuthSettings | None = None
+
+
+def _as_mapping(value: object, *, label: str) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
+        raise ConfigurationFileError(f"{label} must be a mapping")
+    return cast(Mapping[str, object], value)
+
+
+def _required_string(data: Mapping[str, object], key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value:
+        raise ConfigurationFileError(f"{key} must be a non-empty string")
+    return value
+
+
+def _optional_int(data: Mapping[str, object], key: str, default: int | None) -> int | None:
+    value = data.get(key, default)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigurationFileError(f"{key} must be an integer or null")
+    return value
+
+
+def _string_paths(data: Mapping[str, object], key: str) -> tuple[Path, ...]:
+    value = data.get(key)
+    if not isinstance(value, list) or not value:
+        raise ConfigurationFileError(f"{key} must be a non-empty list")
+    paths: list[Path] = []
+    for item in value:
+        if not isinstance(item, str) or not item:
+            raise ConfigurationFileError(f"{key} entries must be non-empty strings")
+        paths.append(Path(item))
+    return tuple(paths)
+
+
+def _load_rules(data: Mapping[str, object]) -> tuple[NamingRule, ...]:
+    value = data.get("rules")
+    if not isinstance(value, list) or not value:
+        raise ConfigurationFileError("rules must be a non-empty list")
+    rules: list[NamingRule] = []
+    for index, raw_rule in enumerate(value):
+        item = _as_mapping(raw_rule, label=f"rules[{index}]")
+        output_value = _required_string(item, "output_kind")
+        try:
+            output_kind = OutputKind(output_value)
+        except ValueError as error:
+            raise ConfigurationFileError(
+                f"rules[{index}].output_kind must be 'strm' or 'copy'"
+            ) from error
+        episode_offset = _optional_int(item, "episode_offset", 0)
+        priority = _optional_int(item, "priority", 0)
+        if episode_offset is None or priority is None:
+            raise ConfigurationFileError("episode_offset and priority cannot be null")
+        rules.append(
+            NamingRule(
+                rule_key=_required_string(item, "rule_key"),
+                source_pattern=_required_string(item, "source_pattern"),
+                output_kind=output_kind,
+                target_suffix=_required_string(item, "target_suffix"),
+                destination_template=_required_string(item, "destination_template"),
+                episode_offset=episode_offset,
+                priority=priority,
+            )
+        )
+    return tuple(rules)
+
+
+def _load_mappings(data: Mapping[str, object]) -> tuple[PathMapping, ...]:
+    value = data.get("path_mappings", [])
+    if not isinstance(value, list):
+        raise ConfigurationFileError("path_mappings must be a list")
+    mappings: list[PathMapping] = []
+    for index, raw_mapping in enumerate(value):
+        item = _as_mapping(raw_mapping, label=f"path_mappings[{index}]")
+        mappings.append(
+            PathMapping(
+                source_prefix=_required_string(item, "source_prefix"),
+                media_prefix=_required_string(item, "media_prefix"),
+            )
+        )
+    return tuple(mappings)
+
+
+def load_task_file(path: Path) -> LoadedTask:
+    """Load one YAML task without touching its configured media directories."""
+    try:
+        raw: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        raise ConfigurationFileError(f"cannot read task file {path}: {error}") from error
+    data = _as_mapping(raw, label="task file")
+
+    first_episode = _optional_int(data, "first_episode", 1)
+    if first_episode is None:
+        raise ConfigurationFileError("first_episode cannot be null")
+    task = TaskConfig(
+        task_key=_required_string(data, "task_key"),
+        source_root=_required_string(data, "source_root"),
+        destination_root=_required_string(data, "destination_root"),
+        rules=_load_rules(data),
+        path_mappings=_load_mappings(data),
+        first_episode=first_episode,
+        last_episode=_optional_int(data, "last_episode", None),
+    )
+    validate_task(task)
+
+    create_destination = data.get("create_destination_if_missing", False)
+    if not isinstance(create_destination, bool):
+        raise ConfigurationFileError("create_destination_if_missing must be a boolean")
+    return LoadedTask(
+        task=task,
+        allowed_roots=AllowedRoots(
+            source_roots=_string_paths(data, "allowed_source_roots"),
+            destination_roots=_string_paths(data, "allowed_destination_roots"),
+        ),
+        create_destination_if_missing=create_destination,
+    )
+
+
+def _parse_bool_env(raw: str, name: str) -> bool:
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigurationFileError(f"{name} must be a boolean")
+
+
+def _load_auth(data: Mapping[str, object]) -> AuthSettings | None:
+    raw_auth = data.get("auth")
+    env_enabled = os.environ.get("STRMSYNC_AUTH_ENABLED")
+    env_username = os.environ.get("STRMSYNC_AUTH_USERNAME")
+    env_password_hash = os.environ.get("STRMSYNC_AUTH_PASSWORD_HASH")
+    env_session_secret = os.environ.get("STRMSYNC_AUTH_SESSION_SECRET")
+    env_session_ttl = os.environ.get("STRMSYNC_AUTH_SESSION_TTL")
+    env_cookie_secure = os.environ.get("STRMSYNC_AUTH_COOKIE_SECURE")
+
+    has_env = any(
+        value is not None
+        for value in (
+            env_enabled,
+            env_username,
+            env_password_hash,
+            env_session_secret,
+            env_session_ttl,
+            env_cookie_secure,
+        )
+    )
+    if raw_auth is None and not has_env:
+        return None
+
+    section: Mapping[str, object] = (
+        _as_mapping(raw_auth, label="auth") if raw_auth is not None else {}
+    )
+    if env_enabled is not None:
+        enabled = _parse_bool_env(env_enabled, "STRMSYNC_AUTH_ENABLED")
+    else:
+        raw_enabled = section.get("enabled", True)
+        if not isinstance(raw_enabled, bool):
+            raise ConfigurationFileError("auth.enabled must be a boolean")
+        enabled = raw_enabled
+    if not enabled:
+        return None
+
+    raw_username = env_username if env_username is not None else section.get("username", "admin")
+    raw_hash = (
+        env_password_hash if env_password_hash is not None else section.get("password_hash")
+    )
+    if not isinstance(raw_username, str) or not raw_username.strip():
+        raise ConfigurationFileError("auth.username must be a non-empty string")
+    if raw_hash is not None and (
+        not isinstance(raw_hash, str) or not is_valid_password_hash(raw_hash)
+    ):
+        raise ConfigurationFileError(
+            "auth.password_hash must be a valid hash generated by 'strmsync auth hash-password'"
+        )
+
+    raw_secret = (
+        env_session_secret if env_session_secret is not None else section.get("session_secret")
+    )
+    if raw_secret is not None and (not isinstance(raw_secret, str) or not raw_secret.strip()):
+        raise ConfigurationFileError("auth.session_secret must be a non-empty string or null")
+
+    if env_session_ttl is not None:
+        try:
+            session_ttl = int(env_session_ttl)
+        except ValueError as error:
+            raise ConfigurationFileError("STRMSYNC_AUTH_SESSION_TTL must be an integer") from error
+    else:
+        parsed_ttl = _optional_int(section, "session_ttl_seconds", 604800)
+        if parsed_ttl is None:
+            raise ConfigurationFileError("auth.session_ttl_seconds cannot be null")
+        session_ttl = parsed_ttl
+    if session_ttl < 60:
+        raise ConfigurationFileError("auth.session_ttl_seconds must be at least 60")
+
+    if env_cookie_secure is not None:
+        cookie_secure = _parse_bool_env(env_cookie_secure, "STRMSYNC_AUTH_COOKIE_SECURE")
+    else:
+        raw_secure = section.get("cookie_secure", False)
+        if not isinstance(raw_secure, bool):
+            raise ConfigurationFileError("auth.cookie_secure must be a boolean")
+        cookie_secure = raw_secure
+
+    return AuthSettings(
+        username=raw_username.strip(),
+        password_hash=raw_hash,
+        session_secret=raw_secret.strip() if isinstance(raw_secret, str) else None,
+        session_ttl_seconds=session_ttl,
+        cookie_secure=cookie_secure,
+    )
+
+
+def load_settings_file(path: Path) -> AppSettings:
+    """Load application-wide database and file-system security settings."""
+    try:
+        raw: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        raise ConfigurationFileError(f"cannot read settings file {path}: {error}") from error
+    data = _as_mapping(raw, label="settings file")
+    database_path = Path(_required_string(data, "database_path")).expanduser()
+    if not database_path.is_absolute():
+        database_path = (path.parent / database_path).resolve(strict=False)
+    return AppSettings(
+        database_path=database_path,
+        allowed_roots=AllowedRoots(
+            source_roots=_string_paths(data, "allowed_source_roots"),
+            destination_roots=_string_paths(data, "allowed_destination_roots"),
+        ),
+        auth=_load_auth(data),
+    )

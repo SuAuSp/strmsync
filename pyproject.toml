@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "strmsync"
+version = "0.1.0"
+description = "Manage STRM synchronization tasks for media libraries."
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.14",
+    "fastapi>=0.115",
+    "Jinja2>=3.1",
+    "pydantic>=2.10",
+    "python-multipart>=0.0.20",
+    "PyYAML>=6.0",
+    "SQLAlchemy>=2.0",
+    "uvicorn>=0.34",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.28",
+    "mypy>=1.14",
+    "pytest>=8.3",
+    "ruff>=0.9",
+    "types-PyYAML>=6.0",
+]
+e2e = ["playwright>=1.50"]
+
+[project.scripts]
+strmsync = "strmsync.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["strmsync*"]
+
+[tool.setuptools.package-data]
+strmsync = ["py.typed", "web/templates/*.html", "web/static/*"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-config --strict-markers"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["strmsync", "tests"]
+
+[[tool.mypy.overrides]]
+# Playwright is an optional extra; the e2e module must still type-check when it
+# is not installed, because those tests skip themselves at runtime.
+module = ["playwright.*"]
+ignore_missing_imports = true

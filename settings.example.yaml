@@ -1,0 +1,20 @@
+database_path: ./data/strmsync.sqlite3
+
+allowed_source_roots:
+  - /media/downloads
+
+allowed_destination_roots:
+  - /media/library
+
+# Optional built-in single-admin authentication:
+# - First-run random password mode (recommended): set `enabled: true`.
+#   On first startup, StrmSync creates `admin` with a random temporary password
+#   printed once in the startup logs and requires changing it upon first sign-in.
+# - Static mode (optional): also provide `password_hash` from `strmsync auth hash-password`.
+# - Env overrides: STRMSYNC_AUTH_ENABLED, STRMSYNC_AUTH_USERNAME,
+#   STRMSYNC_AUTH_PASSWORD_HASH, STRMSYNC_AUTH_SESSION_SECRET, STRMSYNC_AUTH_COOKIE_SECURE.
+auth:
+  enabled: true
+  username: admin
+  session_ttl_seconds: 604800
+  cookie_secure: false
