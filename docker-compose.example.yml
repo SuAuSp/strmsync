@@ -1,9 +1,10 @@
 services:
   strmsync:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: strmsync:local
+    image: ghcr.io/suausp/strmsync:latest
+    # 如需本地源码构建而非拉取 GHCR 镜像，可取消下面注释：
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     container_name: strmsync
     restart: unless-stopped
     # 如目标媒体目录属于非 root 用户，建议通过 .env 指定 PUID / PGID 对齐权限：

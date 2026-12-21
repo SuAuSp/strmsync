@@ -48,13 +48,16 @@ auth:
   cookie_secure: true   # 通过 NPM 走 HTTPS 时保持 true；仅 HTTP 访问时改为 false
 ```
 
-## 3. 构建启动与获取首次临时密码
+## 3. 拉取镜像启动与获取首次临时密码
 
 ```bash
 cd /opt/docker/strmsync
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 docker compose logs -f strmsync
 ```
+
+> 首次发布到 GHCR 时，如仓库或 Package 为私有，请先在服务器执行一次 `docker login ghcr.io`；或在 GitHub Packages 设置中将其改为公开。如需改为本地构建，在 `docker-compose.yml` 取消 `build:` 注释后执行 `docker compose up -d --build`。
 
 首次启动日志中会打印一次 `admin` 用户名与 16 位临时密码（形如 `XXXX-XXXX-XXXX-XXXX`）。后续重启不再重复打印。
 
@@ -92,7 +95,7 @@ proxy_read_timeout 3600s;
 - **更新升级**：
   ```bash
   cd /opt/docker/strmsync
-  git pull && docker compose up -d --build
+  docker compose pull && docker compose up -d
   ```
 - **忘记密码重置**：
   ```bash
