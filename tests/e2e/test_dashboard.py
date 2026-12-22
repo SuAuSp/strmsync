@@ -11,8 +11,9 @@ import httpx
 import pytest
 import uvicorn
 
-from strmsync.infrastructure.config import AppSettings
+from strmsync.infrastructure.config import AppSettings, AuthSettings
 from strmsync.infrastructure.filesystem import AllowedRoots
+from strmsync.infrastructure.security import hash_password
 from strmsync.web import create_app
 
 pytest.importorskip("playwright.sync_api")
@@ -161,6 +162,70 @@ def test_create_preview_scan_pause_and_receive_live_logs(
         expect(observer.locator("#live-status")).to_contain_text("已暂停")
         expect(observer.locator("#task-state-badge")).to_have_text("已暂停")
         expect(page.get_by_role("button", name="启动调度")).to_be_visible()
+
+        # Verify zero horizontal overflow across dashboard, preview, detail, and edit views.
+        task_path = task_url.removeprefix(url)
+        for path in ("/", task_path, f"{task_path}/preview", f"{task_path}/edit"):
+            page.goto(url + path)
+            assert page.evaluate("document.documentElement.scrollWidth") <= width, path
+        if width <= 440:
+            page.goto(url)
+            page.locator('[data-view-mode="table"]').click()
+            expect(page.locator("#task-table-wrap")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth") <= width
+            page.locator('[data-view-mode="cards"]').click()
+            expect(page.locator("#task-cards-wrap")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth") <= width
     finally:
         observer.close()
         page.close()
+
+
+def test_mobile_narrow_authenticated_pages_have_no_horizontal_overflow(
+    tmp_path: Path, browser: Browser
+) -> None:
+    source = tmp_path / "downloads"
+    library = tmp_path / "library"
+    source.mkdir()
+    library.mkdir()
+    app = create_app(
+        AppSettings(
+            database_path=tmp_path / "auth-mobile.sqlite3",
+            allowed_roots=AllowedRoots((source,), (library,)),
+            auth=AuthSettings(
+                username="administrator-mobile",
+                password_hash=hash_password("secret-pass-123"),
+                session_secret="mobile-test-secret",
+                session_ttl_seconds=3600,
+            ),
+        )
+    )
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=3))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        page = browser.new_page(viewport={"width": 360, "height": 740})
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started:
+                if not thread.is_alive() or time.monotonic() >= deadline:
+                    pytest.fail("Auth dashboard server did not start")
+                time.sleep(0.02)
+
+            page.goto(url + "/login")
+            assert page.evaluate("document.documentElement.scrollWidth") <= 360
+            page.get_by_label("用户名").fill("administrator-mobile")
+            page.get_by_label("密码").fill("secret-pass-123")
+            page.get_by_role("button", name="登录").click()
+            expect(page.get_by_role("heading", name="任务总览")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth") <= 360
+
+            page.goto(url + "/account/password")
+            assert page.evaluate("document.documentElement.scrollWidth") <= 360
+        finally:
+            page.close()
+            server.should_exit = True
+            thread.join(timeout=6)
+            assert not thread.is_alive()

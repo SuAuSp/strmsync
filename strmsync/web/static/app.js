@@ -701,11 +701,14 @@
       try {
         const response = await fetch("/health", { cache: "no-store" });
         const ok = response.ok;
+        const label = ok ? "服务运行中" : "服务异常";
         healthIndicator.classList.toggle("offline", !ok);
-        healthText.textContent = ok ? "服务运行中" : "服务异常";
+        healthText.textContent = label;
+        healthIndicator.title = label;
       } catch {
         healthIndicator.classList.add("offline");
         healthText.textContent = "连接中断";
+        healthIndicator.title = "连接中断";
       }
     }
     setInterval(checkHealth, 30000);
