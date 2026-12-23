@@ -17,8 +17,9 @@ from strmsync.application.ports import (
     UnitOfWorkFactory,
 )
 from strmsync.application.target_checks import (
-    count_existing_different_targets,
+    ExistingTargetState,
     existing_target_warning,
+    inspect_create_targets,
 )
 from strmsync.domain import PreviousState, build_plan
 from strmsync.domain.validation import validate_task
@@ -50,6 +51,7 @@ class TaskService:
             plan=preparation.plan,
             errors=preparation.errors + (f"task key already exists: {draft.config.task_key}",),
             warnings=preparation.warnings,
+            create_target_states=preparation.create_target_states,
         )
 
     def create_task(
@@ -123,6 +125,7 @@ class TaskService:
             plan=preparation.plan,
             errors=tuple(errors),
             warnings=preparation.warnings,
+            create_target_states=preparation.create_target_states,
         )
 
     def update_task(
@@ -208,16 +211,22 @@ class TaskService:
                 errors.append("missing destination creation is disabled for this task")
 
         plan = None
+        create_target_states: dict[str, ExistingTargetState] = {}
         if not errors:
             current = scanner.scan(source.path)
             plan = build_plan(draft.config, previous, current)
             if plan.conflicts:
                 errors.append("synchronization preview contains conflicts")
             if destination.status is PathStatus.EXISTING:
-                existing_count = count_existing_different_targets(
+                create_target_states = inspect_create_targets(
                     source.path,
                     destination.path,
                     plan.actions,
+                )
+                existing_count = sum(
+                    1
+                    for state in create_target_states.values()
+                    if state is ExistingTargetState.DIFFERENT
                 )
                 warning = existing_target_warning(
                     existing_count,
@@ -232,6 +241,7 @@ class TaskService:
             plan=plan,
             errors=tuple(errors),
             warnings=tuple(warnings),
+            create_target_states=create_target_states,
         )
 
     @staticmethod

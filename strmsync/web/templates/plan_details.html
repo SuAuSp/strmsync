@@ -1,18 +1,41 @@
 {% set labels = {'CreateTarget': '创建', 'UpdateTarget': '更新', 'FallbackTarget': '回退', 'DeleteTarget': '删除', 'RemoveHistoricalVersion': '移除历史版本'} %}
+{% set display = plan_display if plan_display is defined else {'create_new_count': plan.summary.create_count, 'adopt_count': 0, 'overwrite_count': 0, 'blocked_count': 0, 'create_states': {}, 'overwrite_existing': false} %}
 <div class="preview-metrics preview-priority" aria-label="预览统计">
-  {% for label, count, tone in [('创建', plan.summary.create_count, 'normal'), ('更新', plan.summary.update_count, 'normal'), ('回退', plan.summary.fallback_count, 'normal'), ('删除', plan.summary.delete_count, 'danger'), ('移除历史', plan.summary.history_removal_count, 'normal'), ('冲突', plan.summary.conflict_count, 'danger')] %}
+  {% for label, count, tone in [
+    ('创建', display.create_new_count, 'normal'),
+    ('接管', display.adopt_count, 'info'),
+    ('覆盖更新', display.overwrite_count, 'warning'),
+    ('将拒绝覆盖', display.blocked_count, 'danger'),
+    ('更新', plan.summary.update_count, 'normal'),
+    ('回退', plan.summary.fallback_count, 'normal'),
+    ('删除', plan.summary.delete_count, 'danger'),
+    ('移除历史', plan.summary.history_removal_count, 'normal'),
+    ('冲突', plan.summary.conflict_count, 'danger')
+  ] %}
   {% if count %}<span class="metric-{{ tone }}">{{ label }} <strong>{{ count }}</strong></span>{% endif %}
   {% endfor %}
 </div>
 <details class="preview-secondary"><summary>查看完整统计 · 忽略 {{ plan.summary.ignored_count }} 条</summary>
-<p class="muted">创建 {{ plan.summary.create_count }} · 更新 {{ plan.summary.update_count }} · 回退 {{ plan.summary.fallback_count }} · 删除 {{ plan.summary.delete_count }} · 移除历史 {{ plan.summary.history_removal_count }} · 忽略 {{ plan.summary.ignored_count }} · 冲突 {{ plan.summary.conflict_count }}</p>
+<p class="muted">创建 {{ display.create_new_count }}{% if display.adopt_count %} · 接管 {{ display.adopt_count }}{% endif %}{% if display.overwrite_count %} · 覆盖更新 {{ display.overwrite_count }}{% endif %}{% if display.blocked_count %} · 将拒绝覆盖 {{ display.blocked_count }}{% endif %} · 更新 {{ plan.summary.update_count }} · 回退 {{ plan.summary.fallback_count }} · 删除 {{ plan.summary.delete_count }} · 移除历史 {{ plan.summary.history_removal_count }} · 忽略 {{ plan.summary.ignored_count }} · 冲突 {{ plan.summary.conflict_count }}</p>
 </details>
 {% if plan.actions %}
 <h3>计划变更</h3>
 <ul class="action-list">
   {% for action in plan.actions %}
+  {% set create_state = display.create_states.get(action.target_relative_path, 'absent') if action.type == 'CreateTarget' else None %}
   <li>
+    {% if action.type == 'CreateTarget' and create_state == 'identical' %}
+    <strong class="preview-action-adopt">接管</strong> · 第 {{ action.episode }} 集 · <code>{{ action.target_relative_path }}</code>
+    <small>目标已存在且内容一致，扫描时将跳过写入并纳入托管</small>
+    {% elif action.type == 'CreateTarget' and create_state == 'different' and display.overwrite_existing %}
+    <strong class="preview-action-overwrite">覆盖更新</strong> · 第 {{ action.episode }} 集 · <code>{{ action.target_relative_path }}</code>
+    <small>目标已存在且内容不同，扫描时将原子替换并纳入托管</small>
+    {% elif action.type == 'CreateTarget' and create_state == 'different' %}
+    <strong class="preview-action-blocked">将拒绝覆盖</strong> · 第 {{ action.episode }} 集 · <code>{{ action.target_relative_path }}</code>
+    <small>目标已存在且内容不同；如需更新请在「3. 路径与安全」勾选允许覆盖</small>
+    {% else %}
     <strong>{{ labels[action.type] }}</strong> · 第 {{ action.episode }} 集 · <code>{{ action.target_relative_path }}</code>
+    {% endif %}
     {% if action.source_relative_path %}<small>源文件 <code>{{ action.source_relative_path }}</code></small>{% endif %}
     {% if action.previous_source %}<small>原源文件 <code>{{ action.previous_source }}</code></small>{% endif %}
     {% if action.fallback_source %}<small>从 <code>{{ action.removed_source }}</code> 回退到 <code>{{ action.fallback_source }}</code></small>{% endif %}

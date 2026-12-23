@@ -1102,7 +1102,12 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
 .preview-priority:not(:has(span)) { display: none; }
 .preview-priority span { white-space: nowrap; }
 .preview-priority strong { display: block; font-size: 22px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.preview-priority .metric-info { color: var(--info); border-color: var(--info-line); background: var(--info-bg); }
+.preview-priority .metric-warning { color: var(--warn); border-color: var(--warn-line); background: var(--warn-bg); }
 .preview-priority .metric-danger { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
+.preview-action-adopt { color: var(--info); }
+.preview-action-overwrite { color: var(--warn); }
+.preview-action-blocked { color: var(--danger); }
 .preview-secondary { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
 .preview-secondary summary { cursor: pointer; }
 .preview-secondary p { margin: 10px 0; line-height: 1.8; }

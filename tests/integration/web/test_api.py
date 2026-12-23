@@ -518,8 +518,14 @@ async def test_overwrite_existing_toggle_adopts_preexisting_files_and_warns_in_p
     client, source, destination, _ = api
     (source / "Show [01].mp4").write_bytes(b"video1")
     (source / "Show [02].mp4").write_bytes(b"video2")
+    (source / "Show [03].mp4").write_bytes(b"video3")
+    (source / "Show [04].mp4").write_bytes(b"video4")
+    # 01 & 02: different content; 03: identical content (adopt); 04: absent (create)
     (destination / "S01E01.strm").write_text("/old/Show [01].mp4\n", encoding="utf-8")
     (destination / "S01E02.strm").write_text("/old/Show [02].mp4\n", encoding="utf-8")
+    (destination / "S01E03.strm").write_text(
+        "/videos/source/Show [03].mp4\n", encoding="utf-8"
+    )
 
     prep = await client.post("/api/tasks/prepare", json=task_payload(source, destination))
     assert prep.status_code == 200
@@ -535,6 +541,10 @@ async def test_overwrite_existing_toggle_adopts_preexisting_files_and_warns_in_p
 
     preview_html = await client.get(f"/tasks/{task_id}/preview")
     assert "2 个内容不同的同名文件" in preview_html.text
+    assert "创建 <strong>1</strong>" in preview_html.text
+    assert "接管 <strong>1</strong>" in preview_html.text
+    assert "将拒绝覆盖 <strong>2</strong>" in preview_html.text
+    assert "目标已存在且内容一致，扫描时将跳过写入并纳入托管" in preview_html.text
 
     refused = await client.post(f"/api/tasks/{task_id}/scan")
     assert refused.status_code == 200
@@ -555,6 +565,8 @@ async def test_overwrite_existing_toggle_adopts_preexisting_files_and_warns_in_p
     )
     assert prepared_html.status_code == 200
     assert "已启用覆盖更新" in prepared_html.text
+    assert "覆盖更新 <strong>2</strong>" in prepared_html.text
+    assert "接管 <strong>2</strong>" in prepared_html.text
     updated_html = await client.post(
         f"/tasks/{task_id}/update",
         data=task_form_data(
@@ -580,8 +592,14 @@ async def test_overwrite_existing_toggle_adopts_preexisting_files_and_warns_in_p
     assert (destination / "S01E02.strm").read_text(encoding="utf-8") == (
         "/videos/source/Show [02].mp4\n"
     )
+    assert (destination / "S01E03.strm").read_text(encoding="utf-8") == (
+        "/videos/source/Show [03].mp4\n"
+    )
+    assert (destination / "S01E04.strm").read_text(encoding="utf-8") == (
+        "/videos/source/Show [04].mp4\n"
+    )
 
-    # Second scan is now steady because both targets are adopted into managed state.
+    # Second scan is now steady because all four targets are adopted into managed state.
     steady = await client.post(f"/api/tasks/{task_id}/scan")
     assert steady.status_code == 200
     assert steady.json()["plan"]["summary"]["create_count"] == 0

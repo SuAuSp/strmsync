@@ -1,9 +1,11 @@
 """Input and output records for application use cases."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
+from strmsync.application.target_checks import ExistingTargetState
 from strmsync.domain import CurrentSnapshot, ManagedTarget, PlanSummary, SyncPlan, TaskConfig
 from strmsync.infrastructure.filesystem import ExecutionResult, PathValidation
 
@@ -72,6 +74,7 @@ class TaskPreparation:
     plan: SyncPlan | None
     errors: tuple[str, ...] = field(default_factory=tuple)
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    create_target_states: Mapping[str, ExistingTargetState] = field(default_factory=dict)
 
     @property
     def valid(self) -> bool:
@@ -84,6 +87,7 @@ class SyncPreview:
     current: CurrentSnapshot
     plan: SyncPlan
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    create_target_states: Mapping[str, ExistingTargetState] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

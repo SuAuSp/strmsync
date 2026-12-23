@@ -1,38 +1,56 @@
 """Read-only inspection for preexisting destination files before execution."""
 
 import filecmp
+from enum import StrEnum
 from pathlib import Path
 
 from strmsync.domain import CreateTarget, OutputKind, SyncAction
 from strmsync.domain.validation import is_safe_relative_path
 
 
-def count_existing_different_targets(
+class ExistingTargetState(StrEnum):
+    """Disk state of a destination path targeted by a CreateTarget action."""
+
+    ABSENT = "absent"
+    IDENTICAL = "identical"
+    DIFFERENT = "different"
+
+
+def inspect_create_targets(
     source_root: Path,
     destination_root: Path,
     actions: tuple[SyncAction, ...],
-) -> int:
-    """Count CreateTarget actions whose destination file already exists with different content."""
+) -> dict[str, ExistingTargetState]:
+    """Classify each CreateTarget action against existing files in destination_root."""
+    create_actions = [action for action in actions if isinstance(action, CreateTarget)]
+    if not create_actions:
+        return {}
     if not destination_root.is_dir():
-        return 0
+        return {
+            action.target_relative_path: ExistingTargetState.ABSENT
+            for action in create_actions
+        }
     resolved_destination = destination_root.resolve()
-    count = 0
-    for action in actions:
-        if not isinstance(action, CreateTarget):
+    states: dict[str, ExistingTargetState] = {}
+    for action in create_actions:
+        rel_path = action.target_relative_path
+        if not is_safe_relative_path(rel_path):
+            states[rel_path] = ExistingTargetState.ABSENT
             continue
-        if not is_safe_relative_path(action.target_relative_path):
-            continue
-        candidate = destination_root / action.target_relative_path
+        candidate = destination_root / rel_path
         if candidate.is_symlink() or not candidate.exists():
+            states[rel_path] = ExistingTargetState.ABSENT
             continue
         try:
             resolved = candidate.resolve(strict=True)
         except OSError:
+            states[rel_path] = ExistingTargetState.ABSENT
             continue
         if not resolved.is_relative_to(resolved_destination):
+            states[rel_path] = ExistingTargetState.ABSENT
             continue
         if not resolved.is_file():
-            count += 1
+            states[rel_path] = ExistingTargetState.DIFFERENT
             continue
         if action.output_kind is OutputKind.STRM:
             try:
@@ -45,9 +63,20 @@ def count_existing_different_targets(
                 matches = source.is_file() and filecmp.cmp(source, resolved, shallow=False)
             except OSError:
                 matches = False
-        if not matches:
-            count += 1
-    return count
+        states[rel_path] = (
+            ExistingTargetState.IDENTICAL if matches else ExistingTargetState.DIFFERENT
+        )
+    return states
+
+
+def count_existing_different_targets(
+    source_root: Path,
+    destination_root: Path,
+    actions: tuple[SyncAction, ...],
+) -> int:
+    """Count CreateTarget actions whose destination file already exists with different content."""
+    states = inspect_create_targets(source_root, destination_root, actions)
+    return sum(1 for state in states.values() if state is ExistingTargetState.DIFFERENT)
 
 
 def existing_target_warning(count: int, *, overwrite_existing: bool) -> str | None:

@@ -12,8 +12,9 @@ from strmsync.application.models import (
 )
 from strmsync.application.ports import ExecutorPort, ScannerPort, UnitOfWorkFactory
 from strmsync.application.target_checks import (
-    count_existing_different_targets,
+    ExistingTargetState,
     existing_target_warning,
+    inspect_create_targets,
 )
 from strmsync.domain import build_plan
 from strmsync.infrastructure.filesystem import ExecutionResult
@@ -47,17 +48,28 @@ class SyncService:
             previous = unit_of_work.states.get_previous_state(task_id)
         current = self._scanner.scan(Path(task.config.source_root))
         plan = build_plan(task.config, previous, current)
-        existing_count = count_existing_different_targets(
+        create_target_states = inspect_create_targets(
             Path(task.config.source_root),
             Path(task.config.destination_root),
             plan.actions,
+        )
+        existing_count = sum(
+            1
+            for state in create_target_states.values()
+            if state is ExistingTargetState.DIFFERENT
         )
         warning = existing_target_warning(
             existing_count,
             overwrite_existing=task.overwrite_existing,
         )
         warnings = (warning,) if warning is not None else ()
-        return SyncPreview(task, current, plan, warnings=warnings)
+        return SyncPreview(
+            task,
+            current,
+            plan,
+            warnings=warnings,
+            create_target_states=create_target_states,
+        )
 
     def scan_once(self, task_id: int) -> SyncOutcome:
         preview = self.preview(task_id)

@@ -3,7 +3,7 @@
 import asyncio
 import hmac
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -36,6 +36,7 @@ from strmsync.application.exceptions import (
     UnsafeTaskUpdateError,
 )
 from strmsync.application.models import TaskDraft, TaskPreparation
+from strmsync.application.target_checks import ExistingTargetState
 from strmsync.bootstrap import ApplicationRuntime
 from strmsync.domain import OutputKind, PathMapping
 from strmsync.domain.exceptions import ConfigurationError
@@ -47,6 +48,7 @@ from strmsync.infrastructure.security import (
 )
 from strmsync.scheduler.exceptions import ScheduleNotFoundError
 from strmsync.web.mappers import plan_response
+from strmsync.web.schemas import PlanResponse
 
 router = APIRouter(include_in_schema=False)
 STATIC_DIR = Path(__file__).with_name("static")
@@ -346,6 +348,42 @@ def _reviewed_preview(
     return verify
 
 
+def _plan_display(
+    plan: PlanResponse | None,
+    create_target_states: Mapping[str, ExistingTargetState],
+    *,
+    overwrite_existing: bool,
+) -> dict[str, object]:
+    create_new_count = 0
+    adopt_count = 0
+    overwrite_count = 0
+    blocked_count = 0
+    if plan is not None:
+        for action in plan.actions:
+            if action.type != "CreateTarget":
+                continue
+            state = create_target_states.get(
+                action.target_relative_path, ExistingTargetState.ABSENT
+            )
+            if state is ExistingTargetState.IDENTICAL:
+                adopt_count += 1
+            elif state is ExistingTargetState.DIFFERENT:
+                if overwrite_existing:
+                    overwrite_count += 1
+                else:
+                    blocked_count += 1
+            else:
+                create_new_count += 1
+    return {
+        "create_new_count": create_new_count,
+        "adopt_count": adopt_count,
+        "overwrite_count": overwrite_count,
+        "blocked_count": blocked_count,
+        "create_states": {path: state.value for path, state in create_target_states.items()},
+        "overwrite_existing": overwrite_existing,
+    }
+
+
 def _prepared_form(
     request: Request,
     draft: VersionedTaskDraft,
@@ -355,6 +393,7 @@ def _prepared_form(
     status_code: int = 200,
 ) -> HTMLResponse:
     token = _preview_token(request, preparation, task_id) if preparation.valid else ""
+    rendered_plan = plan_response(preparation.plan) if preparation.plan else None
     return templates.TemplateResponse(
         request,
         "task_form.html",
@@ -364,7 +403,12 @@ def _prepared_form(
             task_id=task_id,
             preparation=preparation,
             review_required=status_code == 409,
-            plan=plan_response(preparation.plan) if preparation.plan else None,
+            plan=rendered_plan,
+            plan_display=_plan_display(
+                rendered_plan,
+                preparation.create_target_states,
+                overwrite_existing=draft.overwrite_existing,
+            ),
             preview_token=token,
         ),
         status_code=status_code,
@@ -812,12 +856,18 @@ async def task_detail(task_id: int, request: Request) -> HTMLResponse:
 async def task_preview(task_id: int, request: Request) -> HTMLResponse:
     runtime = _runtime(request)
     preview = runtime.sync.preview(task_id)
+    rendered_plan = plan_response(preview.plan)
     return templates.TemplateResponse(
         request,
         "task_preview.html",
         {
             "task": preview.task,
-            "plan": plan_response(preview.plan),
+            "plan": rendered_plan,
+            "plan_display": _plan_display(
+                rendered_plan,
+                preview.create_target_states,
+                overwrite_existing=preview.task.overwrite_existing,
+            ),
             "warnings": preview.warnings,
             "sidebar_tasks": runtime.overviews.list(),
         },
