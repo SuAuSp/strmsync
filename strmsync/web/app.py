@@ -351,6 +351,7 @@ def create_app(
             task=task_response(value.task),
             plan=plan_response(value.plan),
             warnings=list(value.warnings),
+            companion_deletions=list(value.companion_deletions),
         )
 
     @app.post("/api/tasks/{task_id}/scan", response_model=SyncResultResponse)

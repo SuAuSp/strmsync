@@ -34,6 +34,7 @@ class TaskRow(Base):
     last_episode: Mapped[int | None] = mapped_column(Integer, nullable=True)
     create_destination_if_missing: Mapped[bool] = mapped_column(Boolean, default=False)
     overwrite_existing: Mapped[bool] = mapped_column(Boolean, default=False)
+    companion_cleanup_suffixes: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now

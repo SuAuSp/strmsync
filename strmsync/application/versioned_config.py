@@ -36,6 +36,7 @@ class VersionedTaskDraft:
     last_episode: int | None = None
     create_destination_if_missing: bool = False
     overwrite_existing: bool = False
+    companion_cleanup_suffixes: tuple[str, ...] = ()
 
 
 def flatten_versioned_config(draft: VersionedTaskDraft) -> TaskDraft:
@@ -83,6 +84,7 @@ def flatten_versioned_config(draft: VersionedTaskDraft) -> TaskDraft:
         task,
         create_destination_if_missing=draft.create_destination_if_missing,
         overwrite_existing=draft.overwrite_existing,
+        companion_cleanup_suffixes=draft.companion_cleanup_suffixes,
     )
 
 
@@ -123,4 +125,5 @@ def expand_flat_config(draft: TaskDraft) -> VersionedTaskDraft:
         last_episode=config.last_episode,
         create_destination_if_missing=draft.create_destination_if_missing,
         overwrite_existing=draft.overwrite_existing,
+        companion_cleanup_suffixes=draft.companion_cleanup_suffixes,
     )

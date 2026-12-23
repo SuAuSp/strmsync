@@ -23,6 +23,7 @@ class TaskDraft:
     config: TaskConfig
     create_destination_if_missing: bool = False
     overwrite_existing: bool = False
+    companion_cleanup_suffixes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +34,7 @@ class StoredTask:
     created_at: datetime
     updated_at: datetime
     overwrite_existing: bool = False
+    companion_cleanup_suffixes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +77,7 @@ class TaskPreparation:
     errors: tuple[str, ...] = field(default_factory=tuple)
     warnings: tuple[str, ...] = field(default_factory=tuple)
     create_target_states: Mapping[str, ExistingTargetState] = field(default_factory=dict)
+    companion_deletions: tuple[str, ...] = field(default_factory=tuple)
 
     @property
     def valid(self) -> bool:
@@ -88,6 +91,7 @@ class SyncPreview:
     plan: SyncPlan
     warnings: tuple[str, ...] = field(default_factory=tuple)
     create_target_states: Mapping[str, ExistingTargetState] = field(default_factory=dict)
+    companion_deletions: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True, slots=True)

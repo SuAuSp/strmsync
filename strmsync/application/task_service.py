@@ -19,7 +19,9 @@ from strmsync.application.ports import (
 from strmsync.application.target_checks import (
     ExistingTargetState,
     existing_target_warning,
+    find_existing_companion_deletions,
     inspect_create_targets,
+    normalize_companion_suffixes,
 )
 from strmsync.domain import PreviousState, build_plan
 from strmsync.domain.validation import validate_task
@@ -39,6 +41,13 @@ class TaskService:
 
     def prepare_create(self, draft: TaskDraft) -> TaskPreparation:
         validate_task(draft.config)
+        normalized_suffixes = normalize_companion_suffixes(draft.companion_cleanup_suffixes)
+        draft = TaskDraft(
+            config=draft.config,
+            create_destination_if_missing=draft.create_destination_if_missing,
+            overwrite_existing=draft.overwrite_existing,
+            companion_cleanup_suffixes=normalized_suffixes,
+        )
         with self._unit_of_work_factory() as unit_of_work:
             duplicate = unit_of_work.tasks.get_by_key(draft.config.task_key)
         preparation = self._prepare(draft, PreviousState())
@@ -52,6 +61,7 @@ class TaskService:
             errors=preparation.errors + (f"task key already exists: {draft.config.task_key}",),
             warnings=preparation.warnings,
             create_target_states=preparation.create_target_states,
+            companion_deletions=preparation.companion_deletions,
         )
 
     def create_task(
@@ -88,12 +98,20 @@ class TaskService:
                 draft.config,
                 create_destination_if_missing=draft.create_destination_if_missing,
                 overwrite_existing=draft.overwrite_existing,
+                companion_cleanup_suffixes=preparation.draft.companion_cleanup_suffixes,
             )
             unit_of_work.commit()
             return stored
 
     def prepare_update(self, task_id: int, draft: TaskDraft) -> TaskPreparation:
         validate_task(draft.config)
+        normalized_suffixes = normalize_companion_suffixes(draft.companion_cleanup_suffixes)
+        draft = TaskDraft(
+            config=draft.config,
+            create_destination_if_missing=draft.create_destination_if_missing,
+            overwrite_existing=draft.overwrite_existing,
+            companion_cleanup_suffixes=normalized_suffixes,
+        )
         with self._unit_of_work_factory() as unit_of_work:
             current = unit_of_work.tasks.get(task_id)
             if current is None:
@@ -126,6 +144,7 @@ class TaskService:
             errors=tuple(errors),
             warnings=preparation.warnings,
             create_target_states=preparation.create_target_states,
+            companion_deletions=preparation.companion_deletions,
         )
 
     def update_task(
@@ -165,6 +184,7 @@ class TaskService:
                 draft.config,
                 create_destination_if_missing=draft.create_destination_if_missing,
                 overwrite_existing=draft.overwrite_existing,
+                companion_cleanup_suffixes=preparation.draft.companion_cleanup_suffixes,
             )
             unit_of_work.commit()
             return stored
@@ -212,6 +232,7 @@ class TaskService:
 
         plan = None
         create_target_states: dict[str, ExistingTargetState] = {}
+        companion_deletions: tuple[str, ...] = ()
         if not errors:
             current = scanner.scan(source.path)
             plan = build_plan(draft.config, previous, current)
@@ -234,6 +255,15 @@ class TaskService:
                 )
                 if warning is not None:
                     warnings.append(warning)
+                protected = frozenset(
+                    target.target_relative_path for target in plan.projected_state.targets
+                )
+                companion_deletions = find_existing_companion_deletions(
+                    destination.path,
+                    plan.actions,
+                    draft.companion_cleanup_suffixes,
+                    protected_targets=protected,
+                )
         return TaskPreparation(
             draft=draft,
             source=source,
@@ -242,6 +272,7 @@ class TaskService:
             errors=tuple(errors),
             warnings=tuple(warnings),
             create_target_states=create_target_states,
+            companion_deletions=companion_deletions,
         )
 
     @staticmethod

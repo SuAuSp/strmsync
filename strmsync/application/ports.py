@@ -33,6 +33,7 @@ class TaskRepositoryPort(Protocol):
         *,
         create_destination_if_missing: bool = False,
         overwrite_existing: bool = False,
+        companion_cleanup_suffixes: tuple[str, ...] = (),
     ) -> StoredTask: ...
 
     def get(self, task_id: int) -> StoredTask | None: ...
@@ -114,6 +115,8 @@ class ExecutorPort(Protocol):
         dry_run: bool = True,
         create_destination: bool = False,
         overwrite_existing: bool = False,
+        companion_cleanup_suffixes: tuple[str, ...] = (),
+        protected_targets: frozenset[str] = frozenset(),
     ) -> ExecutionResult: ...
 
 

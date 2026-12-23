@@ -8,7 +8,9 @@ from typing import Any, cast
 
 import yaml
 
+from strmsync.application.target_checks import normalize_companion_suffixes
 from strmsync.domain import NamingRule, OutputKind, PathMapping, TaskConfig
+from strmsync.domain.exceptions import ConfigurationError
 from strmsync.domain.validation import validate_task
 from strmsync.infrastructure.filesystem import AllowedRoots
 from strmsync.infrastructure.security import is_valid_password_hash
@@ -24,6 +26,7 @@ class LoadedTask:
     allowed_roots: AllowedRoots
     create_destination_if_missing: bool = False
     overwrite_existing: bool = False
+    companion_cleanup_suffixes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +155,15 @@ def load_task_file(path: Path) -> LoadedTask:
     overwrite_existing = data.get("overwrite_existing", False)
     if not isinstance(overwrite_existing, bool):
         raise ConfigurationFileError("overwrite_existing must be a boolean")
+    raw_companions = data.get("companion_cleanup_suffixes", [])
+    if not isinstance(raw_companions, list) or not all(
+        isinstance(item, str) for item in raw_companions
+    ):
+        raise ConfigurationFileError("companion_cleanup_suffixes must be a list of strings")
+    try:
+        companion_suffixes = normalize_companion_suffixes(raw_companions)
+    except ConfigurationError as error:
+        raise ConfigurationFileError("; ".join(error.errors)) from error
     return LoadedTask(
         task=task,
         allowed_roots=AllowedRoots(
@@ -160,6 +172,7 @@ def load_task_file(path: Path) -> LoadedTask:
         ),
         create_destination_if_missing=create_destination,
         overwrite_existing=overwrite_existing,
+        companion_cleanup_suffixes=companion_suffixes,
     )
 
 

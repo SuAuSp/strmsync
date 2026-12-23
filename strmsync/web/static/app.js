@@ -76,6 +76,20 @@
     const indicators = [...document.querySelectorAll(".steps li")];
     const stepError = taskForm.querySelector("#step-error");
 
+    const cleanupToggle = taskForm.querySelector("#cleanup-companions-toggle");
+    const companionPanel = taskForm.querySelector("#companion-suffixes-panel");
+    const companionInput = taskForm.querySelector("#companion-suffixes-input");
+    if (cleanupToggle && companionPanel) {
+      const syncCompanionPanel = () => {
+        companionPanel.hidden = !cleanupToggle.checked;
+        if (cleanupToggle.checked && companionInput && !companionInput.value.trim()) {
+          companionInput.value = ".nfo, -thumb.jpg";
+        }
+      };
+      syncCompanionPanel();
+      cleanupToggle.addEventListener("change", syncCompanionPanel);
+    }
+
     function updateDraftSummary() {
       const summary = document.querySelector("#draft-summary");
       if (!summary) return;
@@ -88,6 +102,8 @@
       const ruleCount = taskForm.querySelectorAll(".rule-group").length;
       const mappingCount = taskForm.querySelectorAll(".mapping-row").length;
       const overwriteExisting = Boolean(taskForm.elements.namedItem("overwrite_existing")?.checked);
+      const cleanupCompanions = Boolean(taskForm.elements.namedItem("cleanup_companions")?.checked);
+      const companionSuffixes = (taskForm.elements.namedItem("companion_cleanup_suffixes")?.value || "").trim();
       const rows = [
         ["任务标识", key],
         ["源目录", src],
@@ -96,6 +112,7 @@
         ["版本与规则", `${versionCount} 个版本，共 ${ruleCount} 条文件规则`],
         ["路径映射", mappingCount ? `${mappingCount} 条前缀映射` : "无"],
         ["已有同名文件", overwriteExisting ? "允许覆盖更新" : "拒绝覆盖（默认）"],
+        ["伴随文件清理", cleanupCompanions ? (companionSuffixes || "已启用") : "不清理（默认）"],
       ];
       summary.replaceChildren(...rows.map(([label, value]) => {
         const row = document.createElement("div");

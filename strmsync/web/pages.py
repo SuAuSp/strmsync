@@ -3,6 +3,7 @@
 import asyncio
 import hmac
 import json
+import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import suppress
 from dataclasses import replace
@@ -36,7 +37,11 @@ from strmsync.application.exceptions import (
     UnsafeTaskUpdateError,
 )
 from strmsync.application.models import TaskDraft, TaskPreparation
-from strmsync.application.target_checks import ExistingTargetState
+from strmsync.application.target_checks import (
+    DEFAULT_COMPANION_SUFFIXES,
+    ExistingTargetState,
+    normalize_companion_suffixes,
+)
 from strmsync.bootstrap import ApplicationRuntime
 from strmsync.domain import OutputKind, PathMapping
 from strmsync.domain.exceptions import ConfigurationError
@@ -292,6 +297,15 @@ async def _draft_from_request(request: Request) -> VersionedTaskDraft:
             if mapping_source or mapping_media
             else ()
         )
+    companion_suffixes: tuple[str, ...] = ()
+    if form.get("cleanup_companions") == "on":
+        raw_suffixes = str(form.get("companion_cleanup_suffixes", ""))
+        parts = re.split(r"[,，;；\r\n]+", raw_suffixes)
+        companion_suffixes = normalize_companion_suffixes(parts)
+        if not companion_suffixes:
+            raise ConfigurationError(
+                ("启用伴随文件清理后，请至少填写一个后缀（如 .nfo, -thumb.jpg）。",)
+            )
     return VersionedTaskDraft(
         task_key=str(form.get("task_key", "")),
         source_root=str(form.get("source_root", "")),
@@ -304,6 +318,7 @@ async def _draft_from_request(request: Request) -> VersionedTaskDraft:
         ),
         create_destination_if_missing=form.get("create_destination_if_missing") == "on",
         overwrite_existing=form.get("overwrite_existing") == "on",
+        companion_cleanup_suffixes=companion_suffixes,
     )
 
 
@@ -325,6 +340,7 @@ def _form_context(
     task_id = raw_task_id if isinstance(raw_task_id, int) else None
     return {
         "draft": draft,
+        "default_companion_suffixes": ", ".join(DEFAULT_COMPANION_SUFFIXES),
         "source_roots": directories.roots(DirectoryScope.SOURCE),
         "destination_roots": directories.roots(DirectoryScope.DESTINATION),
         "roots_locked": _roots_locked(request, task_id),
@@ -409,6 +425,7 @@ def _prepared_form(
                 preparation.create_target_states,
                 overwrite_existing=draft.overwrite_existing,
             ),
+            companion_deletions=preparation.companion_deletions,
             preview_token=token,
         ),
         status_code=status_code,
@@ -633,6 +650,7 @@ async def edit_task(task_id: int, request: Request) -> HTMLResponse:
             task.config,
             create_destination_if_missing=task.create_destination_if_missing,
             overwrite_existing=task.overwrite_existing,
+            companion_cleanup_suffixes=task.companion_cleanup_suffixes,
         )
     )
     return templates.TemplateResponse(
@@ -743,6 +761,7 @@ async def prepare_task_update(task_id: int, request: Request) -> HTMLResponse:
                         existing.config,
                         create_destination_if_missing=existing.create_destination_if_missing,
                         overwrite_existing=existing.overwrite_existing,
+                        companion_cleanup_suffixes=existing.companion_cleanup_suffixes,
                     )
                 )
         return templates.TemplateResponse(
@@ -803,6 +822,7 @@ async def update_task(task_id: int, request: Request) -> Response:
                     existing.config,
                     create_destination_if_missing=existing.create_destination_if_missing,
                     overwrite_existing=existing.overwrite_existing,
+                    companion_cleanup_suffixes=existing.companion_cleanup_suffixes,
                 )
             )
         return templates.TemplateResponse(
@@ -835,6 +855,7 @@ async def task_detail(task_id: int, request: Request) -> HTMLResponse:
             overview.task.config,
             create_destination_if_missing=overview.task.create_destination_if_missing,
             overwrite_existing=overview.task.overwrite_existing,
+            companion_cleanup_suffixes=overview.task.companion_cleanup_suffixes,
         )
     )
     notice = _consume_notice(request)
@@ -869,6 +890,7 @@ async def task_preview(task_id: int, request: Request) -> HTMLResponse:
                 overwrite_existing=preview.task.overwrite_existing,
             ),
             "warnings": preview.warnings,
+            "companion_deletions": preview.companion_deletions,
             "sidebar_tasks": runtime.overviews.list(),
         },
     )

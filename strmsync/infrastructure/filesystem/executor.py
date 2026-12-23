@@ -4,7 +4,7 @@ import filecmp
 import os
 import shutil
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from strmsync.domain import (
     CreateTarget,
@@ -43,6 +43,8 @@ class FileSystemExecutor:
         dry_run: bool = True,
         create_destination: bool = False,
         overwrite_existing: bool = False,
+        companion_cleanup_suffixes: tuple[str, ...] = (),
+        protected_targets: frozenset[str] = frozenset(),
     ) -> ExecutionResult:
         source_root = self._policy.require_source(Path(task.source_root))
         destination_validation = self._policy.validate_destination(Path(task.destination_root))
@@ -64,18 +66,35 @@ class FileSystemExecutor:
         else:
             destination_root = destination_validation.path
 
-        results = tuple(
-            self._execute_one(
+        results: list[ActionExecution] = []
+        cleaned_companions: set[str] = set()
+        for action in actions:
+            execution = self._execute_one(
                 action,
                 source_root=source_root,
                 destination_root=destination_root,
                 dry_run=dry_run,
                 overwrite_existing=overwrite_existing,
             )
-            for action in actions
-        )
+            results.append(execution)
+            if (
+                companion_cleanup_suffixes
+                and execution.succeeded
+                and isinstance(action, DeleteTarget)
+                and action.output_kind is OutputKind.STRM
+            ):
+                results.extend(
+                    self._delete_companions(
+                        action,
+                        destination_root=destination_root,
+                        suffixes=companion_cleanup_suffixes,
+                        protected_targets=protected_targets,
+                        cleaned=cleaned_companions,
+                        dry_run=dry_run,
+                    )
+                )
         return ExecutionResult(
-            results=results,
+            results=tuple(results),
             dry_run=dry_run,
             destination_creation=destination_creation,
         )
@@ -261,3 +280,71 @@ class FileSystemExecutor:
             return ActionExecution(action, ExecutionStatus.DRY_RUN, f"would delete {target}")
         target.unlink()
         return ActionExecution(action, ExecutionStatus.EXECUTED, f"deleted {target}")
+
+    def _delete_companions(
+        self,
+        action: DeleteTarget,
+        *,
+        destination_root: Path,
+        suffixes: tuple[str, ...],
+        protected_targets: frozenset[str],
+        cleaned: set[str],
+        dry_run: bool,
+    ) -> list[ActionExecution]:
+        source_rel = PurePosixPath(action.target_relative_path)
+        stem = source_rel.stem
+        if not stem:
+            return []
+        parent = source_rel.parent
+        executions: list[ActionExecution] = []
+        for suffix in suffixes:
+            filename = f"{stem}{suffix}"
+            comp_rel = (
+                filename if parent == PurePosixPath(".") else (parent / filename).as_posix()
+            )
+            if (
+                comp_rel == action.target_relative_path
+                or comp_rel in protected_targets
+                or comp_rel in cleaned
+                or not is_safe_relative_path(comp_rel)
+            ):
+                continue
+            try:
+                target = self._target_path(destination_root, comp_rel)
+            except PathPolicyError:
+                continue
+            if not target.exists() or not target.is_file():
+                continue
+            cleaned.add(comp_rel)
+            companion_action = DeleteTarget(
+                episode=action.episode,
+                rule_key=action.rule_key,
+                output_kind=action.output_kind,
+                removed_sources=action.removed_sources,
+                target_relative_path=comp_rel,
+                reason=action.reason,
+            )
+            if dry_run:
+                executions.append(
+                    ActionExecution(
+                        companion_action,
+                        ExecutionStatus.DRY_RUN,
+                        f"would delete companion {target}",
+                    )
+                )
+            else:
+                try:
+                    target.unlink()
+                except OSError as error:
+                    executions.append(
+                        ActionExecution(companion_action, ExecutionStatus.FAILED, str(error))
+                    )
+                else:
+                    executions.append(
+                        ActionExecution(
+                            companion_action,
+                            ExecutionStatus.EXECUTED,
+                            f"deleted companion {target}",
+                        )
+                    )
+        return executions

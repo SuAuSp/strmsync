@@ -248,6 +248,84 @@ def test_delete_only_removes_named_managed_target(tmp_path: Path) -> None:
     assert metadata.exists()
 
 
+def test_delete_strm_cleans_matching_companion_files_only(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    destination = tmp_path / "destination"
+    source.mkdir()
+    destination.mkdir()
+    stem = "S01E25 - 简繁日内封★桜都字幕组"
+    strm = destination / f"{stem}.strm"
+    nfo = destination / f"{stem}.nfo"
+    thumb = destination / f"{stem}-thumb.jpg"
+    tvshow_nfo = destination / "tvshow.nfo"
+    other_ep_nfo = destination / "S01E24 - 简繁日内封★桜都字幕组.nfo"
+    for item in (strm, nfo, thumb, tvshow_nfo, other_ep_nfo):
+        item.write_text("data", encoding="utf-8")
+
+    task = make_task(source, destination, output_kind=OutputKind.STRM)
+    action = DeleteTarget(
+        episode=25,
+        rule_key="media",
+        output_kind=OutputKind.STRM,
+        removed_sources=("Show [25].mp4",),
+        target_relative_path=strm.name,
+        reason=DeleteReason.LAST_SOURCE_REMOVED,
+    )
+
+    result = make_executor(source, destination).execute(
+        task,
+        (action,),
+        dry_run=False,
+        companion_cleanup_suffixes=(".nfo", "-thumb.jpg"),
+    )
+
+    assert result.succeeded
+    assert not strm.exists()
+    assert not nfo.exists()
+    assert not thumb.exists()
+    assert tvshow_nfo.exists()
+    assert other_ep_nfo.exists()
+    deleted_paths = {item.action.target_relative_path for item in result.results}
+    assert deleted_paths == {strm.name, nfo.name, thumb.name}
+
+
+def test_update_strm_preserves_companion_files(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    destination = tmp_path / "destination"
+    source.mkdir()
+    destination.mkdir()
+    (source / "Show [01] v2.mp4").write_bytes(b"v2")
+    strm = destination / "S01E01.strm"
+    nfo = destination / "S01E01.nfo"
+    thumb = destination / "S01E01-thumb.jpg"
+    strm.write_text("old\n", encoding="utf-8")
+    nfo.write_text("<episodedetails/>", encoding="utf-8")
+    thumb.write_bytes(b"jpg")
+
+    task = make_task(source, destination, output_kind=OutputKind.STRM)
+    action = UpdateTarget(
+        episode=1,
+        rule_key="media",
+        output_kind=OutputKind.STRM,
+        previous_source="Show [01] v1.mp4",
+        source_relative_path="Show [01] v2.mp4",
+        target_relative_path=strm.name,
+        rendered_content="/videos/source/Show [01] v2.mp4\n",
+        reason=UpdateReason.NEW_VERSION,
+    )
+
+    result = make_executor(source, destination).execute(
+        task,
+        (action,),
+        dry_run=False,
+        companion_cleanup_suffixes=(".nfo", "-thumb.jpg"),
+    )
+
+    assert result.succeeded
+    assert nfo.exists()
+    assert thumb.exists()
+
+
 def test_executor_rejects_source_symlink_escape(
     tmp_path: Path, make_symlink: Callable[[Path, Path], None]
 ) -> None:

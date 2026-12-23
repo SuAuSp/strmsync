@@ -14,6 +14,7 @@ from strmsync.application.ports import ExecutorPort, ScannerPort, UnitOfWorkFact
 from strmsync.application.target_checks import (
     ExistingTargetState,
     existing_target_warning,
+    find_existing_companion_deletions,
     inspect_create_targets,
 )
 from strmsync.domain import build_plan
@@ -63,12 +64,22 @@ class SyncService:
             overwrite_existing=task.overwrite_existing,
         )
         warnings = (warning,) if warning is not None else ()
+        protected = frozenset(
+            target.target_relative_path for target in plan.projected_state.targets
+        )
+        companion_deletions = find_existing_companion_deletions(
+            Path(task.config.destination_root),
+            plan.actions,
+            task.companion_cleanup_suffixes,
+            protected_targets=protected,
+        )
         return SyncPreview(
             task,
             current,
             plan,
             warnings=warnings,
             create_target_states=create_target_states,
+            companion_deletions=companion_deletions,
         )
 
     def scan_once(self, task_id: int) -> SyncOutcome:
@@ -81,6 +92,10 @@ class SyncService:
             )
             unit_of_work.commit()
 
+        protected = frozenset(
+            target.target_relative_path
+            for target in preview.plan.projected_state.targets
+        )
         try:
             execution = self._executor.execute(
                 preview.task.config,
@@ -88,6 +103,8 @@ class SyncService:
                 dry_run=False,
                 create_destination=preview.task.create_destination_if_missing,
                 overwrite_existing=preview.task.overwrite_existing,
+                companion_cleanup_suffixes=preview.task.companion_cleanup_suffixes,
+                protected_targets=protected,
             )
         except Exception as error:
             self._record_failure(run_id, error)

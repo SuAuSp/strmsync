@@ -1,5 +1,6 @@
 """Repository adapters between domain models and normalized SQLite rows."""
 
+import json
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
@@ -39,6 +40,18 @@ from strmsync.infrastructure.database.records import (
 from strmsync.infrastructure.filesystem import ExecutionResult
 
 
+def _load_suffixes(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return ()
+    if not isinstance(parsed, list):
+        return ()
+    return tuple(item for item in parsed if isinstance(item, str) and item)
+
+
 def _stored_task(row: TaskRow) -> StoredTask:
     return StoredTask(
         id=row.id,
@@ -73,6 +86,7 @@ def _stored_task(row: TaskRow) -> StoredTask:
         created_at=row.created_at,
         updated_at=row.updated_at,
         overwrite_existing=row.overwrite_existing,
+        companion_cleanup_suffixes=_load_suffixes(row.companion_cleanup_suffixes),
     )
 
 
@@ -117,6 +131,7 @@ class TaskRepository:
         *,
         create_destination_if_missing: bool = False,
         overwrite_existing: bool = False,
+        companion_cleanup_suffixes: tuple[str, ...] = (),
     ) -> StoredTask:
         row = self._session.scalar(select(TaskRow).where(TaskRow.task_key == task.task_key))
         if row is None:
@@ -133,6 +148,7 @@ class TaskRepository:
         row.last_episode = task.last_episode
         row.create_destination_if_missing = create_destination_if_missing
         row.overwrite_existing = overwrite_existing
+        row.companion_cleanup_suffixes = json.dumps(list(companion_cleanup_suffixes))
         row.updated_at = datetime.now(UTC)
         row.rules.extend(
             NamingRuleRow(

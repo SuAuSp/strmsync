@@ -169,6 +169,7 @@ def _load_database_state(
             loaded.task,
             create_destination_if_missing=loaded.create_destination_if_missing,
             overwrite_existing=loaded.overwrite_existing,
+            companion_cleanup_suffixes=loaded.companion_cleanup_suffixes,
         )
         return stored.id, StateRepository(session).get_previous_state(stored.id)
 
@@ -256,6 +257,9 @@ def _run_scan(args: argparse.Namespace) -> int:
             args.create_destination and loaded.create_destination_if_missing
         )
         overwrite_existing = bool(args.overwrite_existing or loaded.overwrite_existing)
+        protected = frozenset(
+            target.target_relative_path for target in plan.projected_state.targets
+        )
         try:
             result = executor.execute(
                 loaded.task,
@@ -263,6 +267,8 @@ def _run_scan(args: argparse.Namespace) -> int:
                 dry_run=not args.apply,
                 create_destination=create_destination,
                 overwrite_existing=overwrite_existing,
+                companion_cleanup_suffixes=loaded.companion_cleanup_suffixes,
+                protected_targets=protected,
             )
         except FileSystemAdapterError as error:
             if database_factory is not None and run_id is not None:
@@ -325,6 +331,7 @@ def _run_task_command(args: argparse.Namespace) -> int:
             loaded.task,
             create_destination_if_missing=loaded.create_destination_if_missing,
             overwrite_existing=loaded.overwrite_existing,
+            companion_cleanup_suffixes=loaded.companion_cleanup_suffixes,
         )
         try:
             try:

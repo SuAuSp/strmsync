@@ -38,6 +38,7 @@ class TaskDraftRequest(ApiModel):
     last_episode: int | None = None
     create_destination_if_missing: bool = False
     overwrite_existing: bool = False
+    companion_cleanup_suffixes: list[str] = Field(default_factory=list)
 
 
 class TaskMutationRequest(TaskDraftRequest):
@@ -56,6 +57,7 @@ class TaskResponse(ApiModel):
     last_episode: int | None
     create_destination_if_missing: bool
     overwrite_existing: bool = False
+    companion_cleanup_suffixes: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -122,6 +124,7 @@ class PreparationResponse(ApiModel):
     plan: PlanResponse | None
     errors: list[str]
     warnings: list[str]
+    companion_deletions: list[str] = Field(default_factory=list)
 
 
 class DirectoryEntryResponse(ApiModel):
@@ -194,6 +197,7 @@ class PreviewResponse(ApiModel):
     task: TaskResponse
     plan: PlanResponse
     warnings: list[str] = Field(default_factory=list)
+    companion_deletions: list[str] = Field(default_factory=list)
 
 
 class ErrorResponse(ApiModel):

@@ -38,6 +38,7 @@ def to_draft(request: TaskDraftRequest) -> TaskDraft:
         ),
         create_destination_if_missing=request.create_destination_if_missing,
         overwrite_existing=request.overwrite_existing,
+        companion_cleanup_suffixes=tuple(request.companion_cleanup_suffixes),
     )
 
 
@@ -57,6 +58,7 @@ def task_response(task: StoredTask) -> TaskResponse:
         last_episode=config.last_episode,
         create_destination_if_missing=task.create_destination_if_missing,
         overwrite_existing=task.overwrite_existing,
+        companion_cleanup_suffixes=list(task.companion_cleanup_suffixes),
         created_at=task.created_at,
         updated_at=task.updated_at,
     )
@@ -98,7 +100,9 @@ def preparation_response(value: TaskPreparation) -> PreparationResponse:
         source=validation_response(value.source),
         destination=validation_response(value.destination),
         plan=plan_response(value.plan) if value.plan else None,
-        errors=list(value.errors), warnings=list(value.warnings),
+        errors=list(value.errors),
+        warnings=list(value.warnings),
+        companion_deletions=list(value.companion_deletions),
     )
 
 

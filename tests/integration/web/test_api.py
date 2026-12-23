@@ -604,3 +604,97 @@ async def test_overwrite_existing_toggle_adopts_preexisting_files_and_warns_in_p
     assert steady.status_code == 200
     assert steady.json()["plan"]["summary"]["create_count"] == 0
     assert steady.json()["plan"]["summary"]["update_count"] == 0
+
+
+@pytest.mark.anyio
+async def test_companion_cleanup_option_previews_deletes_and_logs_companions(
+    api: tuple[httpx.AsyncClient, Path, Path, Path],
+) -> None:
+    client, source, destination, _ = api
+    video = source / "Show [25].mp4"
+    video.write_bytes(b"video25")
+    template = "S01E%02d - 简繁日内封★桜都字幕组"
+
+    # Reject unsafe traversal suffix in HTML form
+    bad_form = await client.post(
+        "/tasks/prepare",
+        data=task_form_data(
+            source,
+            destination,
+            version_template_0=template,
+            cleanup_companions="on",
+            companion_cleanup_suffixes="../escape.nfo",
+        ),
+    )
+    assert bad_form.status_code == 400
+    assert "伴随文件后缀无效" in bad_form.text
+
+    # Create task via HTML form with companion cleanup enabled
+    prepared = await client.post(
+        "/tasks/prepare",
+        data=task_form_data(
+            source,
+            destination,
+            task_key="companion-show",
+            version_template_0=template,
+            cleanup_companions="on",
+            companion_cleanup_suffixes=".nfo, -thumb.jpg",
+        ),
+    )
+    assert prepared.status_code == 200
+    created_resp = await client.post(
+        "/tasks/create",
+        data=task_form_data(
+            source,
+            destination,
+            task_key="companion-show",
+            version_template_0=template,
+            cleanup_companions="on",
+            companion_cleanup_suffixes=".nfo, -thumb.jpg",
+            preview_token=preview_token(prepared),
+        ),
+        follow_redirects=False,
+    )
+    assert created_resp.status_code == 303
+    task_id = int(created_resp.headers["location"].rsplit("/", 1)[1])
+
+    detail = await client.get(f"/tasks/{task_id}")
+    assert ".nfo, -thumb.jpg" in detail.text
+
+    initial_scan = await client.post(f"/api/tasks/{task_id}/scan")
+    assert initial_scan.status_code == 200
+    assert initial_scan.json()["status"] == "succeeded"
+
+    stem = "S01E25 - 简繁日内封★桜都字幕组"
+    strm_file = destination / f"{stem}.strm"
+    nfo_file = destination / f"{stem}.nfo"
+    thumb_file = destination / f"{stem}-thumb.jpg"
+    tvshow_nfo = destination / "tvshow.nfo"
+    assert strm_file.is_file()
+    nfo_file.write_text("<episodedetails/>", encoding="utf-8")
+    thumb_file.write_bytes(b"thumb")
+    tvshow_nfo.write_text("<tvshow/>", encoding="utf-8")
+
+    # Remove source video so next sync deletes STRM + companion files
+    video.unlink()
+
+    preview_api = await client.post(f"/api/tasks/{task_id}/preview")
+    assert preview_api.status_code == 200
+    assert set(preview_api.json()["companion_deletions"]) == {nfo_file.name, thumb_file.name}
+
+    preview_html = await client.get(f"/tasks/{task_id}/preview")
+    assert "连带清理 <strong>2</strong>" in preview_html.text
+    assert nfo_file.name in preview_html.text
+    assert thumb_file.name in preview_html.text
+
+    delete_scan = await client.post(f"/api/tasks/{task_id}/scan")
+    assert delete_scan.status_code == 200
+    assert delete_scan.json()["status"] == "succeeded"
+    assert not strm_file.exists()
+    assert not nfo_file.exists()
+    assert not thumb_file.exists()
+    assert tvshow_nfo.exists()
+
+    logs = (await client.get(f"/api/tasks/{task_id}/logs")).json()
+    logged_targets = {action["target_relative_path"] for action in logs[0]["actions"]}
+    assert {strm_file.name, nfo_file.name, thumb_file.name} <= logged_targets

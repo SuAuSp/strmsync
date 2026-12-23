@@ -45,6 +45,7 @@ class FakeTaskRepository:
         *,
         create_destination_if_missing: bool = False,
         overwrite_existing: bool = False,
+        companion_cleanup_suffixes: tuple[str, ...] = (),
     ) -> StoredTask:
         existing = self.get_by_key(task.task_key)
         now = datetime.now(UTC)
@@ -58,6 +59,7 @@ class FakeTaskRepository:
             existing.created_at if existing is not None else now,
             now,
             overwrite_existing=overwrite_existing,
+            companion_cleanup_suffixes=companion_cleanup_suffixes,
         )
         self.store.tasks[task_id] = stored
         return stored
@@ -280,6 +282,8 @@ class FakeExecutor:
         dry_run: bool = True,
         create_destination: bool = False,
         overwrite_existing: bool = False,
+        companion_cleanup_suffixes: tuple[str, ...] = (),
+        protected_targets: frozenset[str] = frozenset(),
     ) -> ExecutionResult:
         self.calls += 1
         if self.error is not None:

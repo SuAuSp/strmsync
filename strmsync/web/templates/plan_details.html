@@ -1,5 +1,6 @@
 {% set labels = {'CreateTarget': '创建', 'UpdateTarget': '更新', 'FallbackTarget': '回退', 'DeleteTarget': '删除', 'RemoveHistoricalVersion': '移除历史版本'} %}
 {% set display = plan_display if plan_display is defined else {'create_new_count': plan.summary.create_count, 'adopt_count': 0, 'overwrite_count': 0, 'blocked_count': 0, 'create_states': {}, 'overwrite_existing': false} %}
+{% set companions = companion_deletions if companion_deletions is defined else () %}
 <div class="preview-metrics preview-priority" aria-label="预览统计">
   {% for label, count, tone in [
     ('创建', display.create_new_count, 'normal'),
@@ -9,6 +10,7 @@
     ('更新', plan.summary.update_count, 'normal'),
     ('回退', plan.summary.fallback_count, 'normal'),
     ('删除', plan.summary.delete_count, 'danger'),
+    ('连带清理', companions|length, 'danger'),
     ('移除历史', plan.summary.history_removal_count, 'normal'),
     ('冲突', plan.summary.conflict_count, 'danger')
   ] %}
@@ -16,7 +18,7 @@
   {% endfor %}
 </div>
 <details class="preview-secondary"><summary>查看完整统计 · 忽略 {{ plan.summary.ignored_count }} 条</summary>
-<p class="muted">创建 {{ display.create_new_count }}{% if display.adopt_count %} · 接管 {{ display.adopt_count }}{% endif %}{% if display.overwrite_count %} · 覆盖更新 {{ display.overwrite_count }}{% endif %}{% if display.blocked_count %} · 将拒绝覆盖 {{ display.blocked_count }}{% endif %} · 更新 {{ plan.summary.update_count }} · 回退 {{ plan.summary.fallback_count }} · 删除 {{ plan.summary.delete_count }} · 移除历史 {{ plan.summary.history_removal_count }} · 忽略 {{ plan.summary.ignored_count }} · 冲突 {{ plan.summary.conflict_count }}</p>
+<p class="muted">创建 {{ display.create_new_count }}{% if display.adopt_count %} · 接管 {{ display.adopt_count }}{% endif %}{% if display.overwrite_count %} · 覆盖更新 {{ display.overwrite_count }}{% endif %}{% if display.blocked_count %} · 将拒绝覆盖 {{ display.blocked_count }}{% endif %} · 更新 {{ plan.summary.update_count }} · 回退 {{ plan.summary.fallback_count }} · 删除 {{ plan.summary.delete_count }}{% if companions %} · 连带清理 {{ companions|length }}{% endif %} · 移除历史 {{ plan.summary.history_removal_count }} · 忽略 {{ plan.summary.ignored_count }} · 冲突 {{ plan.summary.conflict_count }}</p>
 </details>
 {% if plan.actions %}
 <h3>计划变更</h3>
@@ -44,6 +46,14 @@
   </li>
   {% endfor %}
 </ul>
+{% if companions %}
+<h3>连带清理伴随文件</h3>
+<ul class="action-list">
+  {% for companion in companions %}
+  <li><strong class="preview-action-blocked">连带清理</strong> · <code>{{ companion }}</code><small>随同名 STRM 文件删除一并清理</small></li>
+  {% endfor %}
+</ul>
+{% endif %}
 {% else %}
 {% if not plan.conflicts %}<p class="preview-empty">未发现需要同步的变更。</p><p class="muted">请核对源目录和匹配规则；创建或保存任务后，可在有新文件时再同步。</p>{% endif %}
 {% endif %}
