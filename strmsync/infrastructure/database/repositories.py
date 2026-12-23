@@ -72,6 +72,7 @@ def _stored_task(row: TaskRow) -> StoredTask:
         create_destination_if_missing=row.create_destination_if_missing,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        overwrite_existing=row.overwrite_existing,
     )
 
 
@@ -111,7 +112,11 @@ class TaskRepository:
         self._session = session
 
     def save(
-        self, task: TaskConfig, *, create_destination_if_missing: bool = False
+        self,
+        task: TaskConfig,
+        *,
+        create_destination_if_missing: bool = False,
+        overwrite_existing: bool = False,
     ) -> StoredTask:
         row = self._session.scalar(select(TaskRow).where(TaskRow.task_key == task.task_key))
         if row is None:
@@ -127,6 +132,7 @@ class TaskRepository:
         row.first_episode = task.first_episode
         row.last_episode = task.last_episode
         row.create_destination_if_missing = create_destination_if_missing
+        row.overwrite_existing = overwrite_existing
         row.updated_at = datetime.now(UTC)
         row.rules.extend(
             NamingRuleRow(

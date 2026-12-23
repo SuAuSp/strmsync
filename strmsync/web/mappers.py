@@ -37,6 +37,7 @@ def to_draft(request: TaskDraftRequest) -> TaskDraft:
             last_episode=request.last_episode,
         ),
         create_destination_if_missing=request.create_destination_if_missing,
+        overwrite_existing=request.overwrite_existing,
     )
 
 
@@ -55,6 +56,7 @@ def task_response(task: StoredTask) -> TaskResponse:
         first_episode=config.first_episode,
         last_episode=config.last_episode,
         create_destination_if_missing=task.create_destination_if_missing,
+        overwrite_existing=task.overwrite_existing,
         created_at=task.created_at,
         updated_at=task.updated_at,
     )

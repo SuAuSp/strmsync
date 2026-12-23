@@ -35,6 +35,7 @@ class VersionedTaskDraft:
     first_episode: int = 1
     last_episode: int | None = None
     create_destination_if_missing: bool = False
+    overwrite_existing: bool = False
 
 
 def flatten_versioned_config(draft: VersionedTaskDraft) -> TaskDraft:
@@ -78,7 +79,11 @@ def flatten_versioned_config(draft: VersionedTaskDraft) -> TaskDraft:
         last_episode=draft.last_episode,
     )
     validate_task(task)
-    return TaskDraft(task, draft.create_destination_if_missing)
+    return TaskDraft(
+        task,
+        create_destination_if_missing=draft.create_destination_if_missing,
+        overwrite_existing=draft.overwrite_existing,
+    )
 
 
 def expand_flat_config(draft: TaskDraft) -> VersionedTaskDraft:
@@ -117,4 +122,5 @@ def expand_flat_config(draft: TaskDraft) -> VersionedTaskDraft:
         first_episode=config.first_episode,
         last_episode=config.last_episode,
         create_destination_if_missing=draft.create_destination_if_missing,
+        overwrite_existing=draft.overwrite_existing,
     )

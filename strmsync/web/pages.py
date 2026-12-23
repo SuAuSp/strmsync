@@ -301,6 +301,7 @@ async def _draft_from_request(request: Request) -> VersionedTaskDraft:
             _parse_int(last_episode_value, "末集") if last_episode_value else None
         ),
         create_destination_if_missing=form.get("create_destination_if_missing") == "on",
+        overwrite_existing=form.get("overwrite_existing") == "on",
     )
 
 
@@ -584,7 +585,11 @@ async def new_task(request: Request) -> HTMLResponse:
 async def edit_task(task_id: int, request: Request) -> HTMLResponse:
     task = _runtime(request).tasks.get_task(task_id)
     draft = expand_flat_config(
-        TaskDraft(task.config, task.create_destination_if_missing)
+        TaskDraft(
+            task.config,
+            create_destination_if_missing=task.create_destination_if_missing,
+            overwrite_existing=task.overwrite_existing,
+        )
     )
     return templates.TemplateResponse(
         request,
@@ -690,7 +695,11 @@ async def prepare_task_update(task_id: int, request: Request) -> HTMLResponse:
             with suppress(TaskNotFoundError):
                 existing = _runtime(request).tasks.get_task(task_id)
                 draft = expand_flat_config(
-                    TaskDraft(existing.config, existing.create_destination_if_missing)
+                    TaskDraft(
+                        existing.config,
+                        create_destination_if_missing=existing.create_destination_if_missing,
+                        overwrite_existing=existing.overwrite_existing,
+                    )
                 )
         return templates.TemplateResponse(
             request,
@@ -746,7 +755,11 @@ async def update_task(task_id: int, request: Request) -> Response:
         if draft is None:
             existing = tasks.get_task(task_id)
             draft = expand_flat_config(
-                TaskDraft(existing.config, existing.create_destination_if_missing)
+                TaskDraft(
+                    existing.config,
+                    create_destination_if_missing=existing.create_destination_if_missing,
+                    overwrite_existing=existing.overwrite_existing,
+                )
             )
         return templates.TemplateResponse(
             request,
@@ -774,7 +787,11 @@ async def task_detail(task_id: int, request: Request) -> HTMLResponse:
     runtime = _runtime(request)
     overview = runtime.overviews.get(task_id)
     versioned = expand_flat_config(
-        TaskDraft(overview.task.config, overview.task.create_destination_if_missing)
+        TaskDraft(
+            overview.task.config,
+            create_destination_if_missing=overview.task.create_destination_if_missing,
+            overwrite_existing=overview.task.overwrite_existing,
+        )
     )
     notice = _consume_notice(request)
     response = templates.TemplateResponse(
@@ -801,6 +818,7 @@ async def task_preview(task_id: int, request: Request) -> HTMLResponse:
         {
             "task": preview.task,
             "plan": plan_response(preview.plan),
+            "warnings": preview.warnings,
             "sidebar_tasks": runtime.overviews.list(),
         },
     )

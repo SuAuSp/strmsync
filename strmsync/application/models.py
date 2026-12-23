@@ -20,6 +20,7 @@ class SyncRunStatus(StrEnum):
 class TaskDraft:
     config: TaskConfig
     create_destination_if_missing: bool = False
+    overwrite_existing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +30,7 @@ class StoredTask:
     create_destination_if_missing: bool
     created_at: datetime
     updated_at: datetime
+    overwrite_existing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +83,7 @@ class SyncPreview:
     task: StoredTask
     current: CurrentSnapshot
     plan: SyncPlan
+    warnings: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True, slots=True)

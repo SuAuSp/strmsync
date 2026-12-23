@@ -68,13 +68,14 @@
     {% endfor %}
     </div>
   </section>
-  <section class="panel form-section" data-step-panel="3"><div class="section-heading"><h2 tabindex="-1">3. 路径映射与安全</h2><button type="button" data-add-mapping>＋ 添加映射</button></div><div id="mappings">{% for mapping in draft.path_mappings %}<div class="mapping-row"><label>服务器源前缀<input name="mapping_source_{{ loop.index0 }}" value="{{ mapping.source_prefix }}"></label><label>媒体服务器前缀<input name="mapping_media_{{ loop.index0 }}" value="{{ mapping.media_prefix }}"></label><button type="button" data-remove-mapping>删除</button></div>{% endfor %}</div><small>路径映射只改变 .strm 文件中的路径，不会移动源文件。</small><p class="warning">删除只针对 StrmSync 明确管理的目标文件，不会连带删除 NFO、图片或其他未知文件。</p></section>
+  <section class="panel form-section" data-step-panel="3"><div class="section-heading"><h2 tabindex="-1">3. 路径映射与安全</h2><button type="button" data-add-mapping>＋ 添加映射</button></div><div id="mappings">{% for mapping in draft.path_mappings %}<div class="mapping-row"><label>服务器源前缀<input name="mapping_source_{{ loop.index0 }}" value="{{ mapping.source_prefix }}"></label><label>媒体服务器前缀<input name="mapping_media_{{ loop.index0 }}" value="{{ mapping.media_prefix }}"></label><button type="button" data-remove-mapping>删除</button></div>{% endfor %}</div><small>路径映射只改变 .strm 文件中的路径，不会移动源文件。</small><label class="check safety-check"><input name="overwrite_existing" type="checkbox" {% if draft.overwrite_existing %}checked{% endif %}>允许覆盖目标目录中已存在的同名文件（用于接管或更新旧文件）</label><p class="warning">删除只针对 StrmSync 明确管理的目标文件，不会连带删除 NFO、图片或其他未知文件。</p></section>
   <section class="panel form-section" data-step-panel="4">
     <h2 tabindex="-1">4. 预览确认</h2>
     {% if preparation %}
       <div data-reviewed-plan>
       {% if review_required %}<p class="warning" role="alert">请检查当前预览，并重新确认提交。</p>{% endif %}
       {% if preparation.errors %}<ul class="errors" role="alert">{% for error in preparation.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+      {% for warning in preparation.warnings if warning != "destination directory needs to be created" %}<p class="warning preview-warning" role="status">{{ warning }}</p>{% endfor %}
       {% if plan %}{% include "plan_details.html" %}{% endif %}
       {% if preparation.valid %}
         <input type="hidden" name="preview_token" value="{{ preview_token }}">

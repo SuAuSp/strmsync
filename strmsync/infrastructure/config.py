@@ -23,6 +23,7 @@ class LoadedTask:
     task: TaskConfig
     allowed_roots: AllowedRoots
     create_destination_if_missing: bool = False
+    overwrite_existing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +149,9 @@ def load_task_file(path: Path) -> LoadedTask:
     create_destination = data.get("create_destination_if_missing", False)
     if not isinstance(create_destination, bool):
         raise ConfigurationFileError("create_destination_if_missing must be a boolean")
+    overwrite_existing = data.get("overwrite_existing", False)
+    if not isinstance(overwrite_existing, bool):
+        raise ConfigurationFileError("overwrite_existing must be a boolean")
     return LoadedTask(
         task=task,
         allowed_roots=AllowedRoots(
@@ -155,6 +159,7 @@ def load_task_file(path: Path) -> LoadedTask:
             destination_roots=_string_paths(data, "allowed_destination_roots"),
         ),
         create_destination_if_missing=create_destination,
+        overwrite_existing=overwrite_existing,
     )
 
 

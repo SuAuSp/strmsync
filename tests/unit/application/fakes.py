@@ -40,7 +40,11 @@ class FakeTaskRepository:
         self.store = store
 
     def save(
-        self, task: TaskConfig, *, create_destination_if_missing: bool = False
+        self,
+        task: TaskConfig,
+        *,
+        create_destination_if_missing: bool = False,
+        overwrite_existing: bool = False,
     ) -> StoredTask:
         existing = self.get_by_key(task.task_key)
         now = datetime.now(UTC)
@@ -53,6 +57,7 @@ class FakeTaskRepository:
             create_destination_if_missing,
             existing.created_at if existing is not None else now,
             now,
+            overwrite_existing=overwrite_existing,
         )
         self.store.tasks[task_id] = stored
         return stored
@@ -274,6 +279,7 @@ class FakeExecutor:
         *,
         dry_run: bool = True,
         create_destination: bool = False,
+        overwrite_existing: bool = False,
     ) -> ExecutionResult:
         self.calls += 1
         if self.error is not None:

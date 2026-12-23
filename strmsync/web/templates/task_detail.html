@@ -43,6 +43,7 @@
       <div><dt>目标目录</dt><dd><code>{{ overview.task.config.destination_root }}</code></dd></div>
       <div><dt>集数范围</dt><dd>{{ overview.task.config.first_episode }} ～ {{ overview.task.config.last_episode if overview.task.config.last_episode is not none else '不限' }}</dd></div>
       <div><dt>规则与映射</dt><dd>{{ overview.task.config.rules|length }} 条规则（{{ versions|length }} 个版本）{% if overview.task.config.path_mappings %} · {{ overview.task.config.path_mappings|length }} 条路径映射{% endif %}</dd></div>
+      <div><dt>已有同名文件</dt><dd>{% if overview.task.overwrite_existing %}允许覆盖更新{% else %}拒绝覆盖（默认）{% endif %}</dd></div>
     </dl>
   </section>
   <section class="panel detail-card">

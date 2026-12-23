@@ -25,6 +25,8 @@ def test_migrations_upgrade_downgrade_and_upgrade_again(tmp_path: Path) -> None:
     assert "version_key" in rule_columns
     target_columns = {column["name"] for column in inspect(engine).get_columns("managed_targets")}
     assert "rendered_content" in target_columns
+    task_columns = {column["name"] for column in inspect(engine).get_columns("tasks")}
+    assert "overwrite_existing" in task_columns
     engine.dispose()
     check_database_schema(database)
 

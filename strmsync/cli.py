@@ -66,6 +66,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="allow creation when the task also enables it",
     )
+    scan.add_argument(
+        "--overwrite-existing",
+        action="store_true",
+        help="allow replacing preexisting destination files with different content",
+    )
     state_backend = scan.add_mutually_exclusive_group()
     state_backend.add_argument(
         "--state",
@@ -163,6 +168,7 @@ def _load_database_state(
         stored = TaskRepository(session).save(
             loaded.task,
             create_destination_if_missing=loaded.create_destination_if_missing,
+            overwrite_existing=loaded.overwrite_existing,
         )
         return stored.id, StateRepository(session).get_previous_state(stored.id)
 
@@ -249,12 +255,14 @@ def _run_scan(args: argparse.Namespace) -> int:
         create_destination = bool(
             args.create_destination and loaded.create_destination_if_missing
         )
+        overwrite_existing = bool(args.overwrite_existing or loaded.overwrite_existing)
         try:
             result = executor.execute(
                 loaded.task,
                 plan.actions,
                 dry_run=not args.apply,
                 create_destination=create_destination,
+                overwrite_existing=overwrite_existing,
             )
         except FileSystemAdapterError as error:
             if database_factory is not None and run_id is not None:
@@ -313,7 +321,11 @@ def _run_task_command(args: argparse.Namespace) -> int:
     if args.task_command == "import":
         loaded = load_task_file(args.task_file)
         runtime = create_runtime(AppSettings(args.database, loaded.allowed_roots))
-        draft = TaskDraft(loaded.task, loaded.create_destination_if_missing)
+        draft = TaskDraft(
+            loaded.task,
+            create_destination_if_missing=loaded.create_destination_if_missing,
+            overwrite_existing=loaded.overwrite_existing,
+        )
         try:
             try:
                 existing = runtime.tasks.get_task_by_key(loaded.task.task_key)

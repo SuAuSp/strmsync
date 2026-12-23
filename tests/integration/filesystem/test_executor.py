@@ -87,6 +87,58 @@ def test_create_refuses_different_existing_target(tmp_path: Path) -> None:
     assert existing.read_text(encoding="utf-8") == "external content\n"
 
 
+def test_create_overwrites_different_existing_target_when_enabled(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    destination = tmp_path / "destination"
+    source.mkdir()
+    destination.mkdir()
+    (source / "Show [01].mp4").write_bytes(b"video")
+    existing = destination / "S01E01.strm"
+    existing.write_text("old-script-path\n", encoding="utf-8")
+    task = make_task(source, destination, output_kind=OutputKind.STRM)
+    action = CreateTarget(
+        episode=1,
+        rule_key="media",
+        output_kind=OutputKind.STRM,
+        source_relative_path="Show [01].mp4",
+        target_relative_path="S01E01.strm",
+        rendered_content="/videos/source/Show [01].mp4\n",
+    )
+
+    result = make_executor(source, destination).execute(
+        task, (action,), dry_run=False, overwrite_existing=True
+    )
+
+    assert result.succeeded
+    assert result.results[0].status is ExecutionStatus.EXECUTED
+    assert existing.read_text(encoding="utf-8") == "/videos/source/Show [01].mp4\n"
+
+
+def test_create_overwrite_still_refuses_directory_target(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    destination = tmp_path / "destination"
+    source.mkdir()
+    destination.mkdir()
+    (source / "Show [01].mp4").write_bytes(b"video")
+    (destination / "S01E01.strm").mkdir()
+    task = make_task(source, destination, output_kind=OutputKind.STRM)
+    action = CreateTarget(
+        episode=1,
+        rule_key="media",
+        output_kind=OutputKind.STRM,
+        source_relative_path="Show [01].mp4",
+        target_relative_path="S01E01.strm",
+        rendered_content="/videos/source/Show [01].mp4\n",
+    )
+
+    result = make_executor(source, destination).execute(
+        task, (action,), dry_run=False, overwrite_existing=True
+    )
+
+    assert not result.succeeded
+    assert (destination / "S01E01.strm").is_dir()
+
+
 def test_repeated_identical_create_is_idempotent(tmp_path: Path) -> None:
     source = tmp_path / "source"
     destination = tmp_path / "destination"

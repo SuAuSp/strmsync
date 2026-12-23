@@ -37,6 +37,7 @@ class TaskDraftRequest(ApiModel):
     first_episode: int = 1
     last_episode: int | None = None
     create_destination_if_missing: bool = False
+    overwrite_existing: bool = False
 
 
 class TaskMutationRequest(TaskDraftRequest):
@@ -54,6 +55,7 @@ class TaskResponse(ApiModel):
     first_episode: int
     last_episode: int | None
     create_destination_if_missing: bool
+    overwrite_existing: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -191,6 +193,7 @@ class SyncResultResponse(ApiModel):
 class PreviewResponse(ApiModel):
     task: TaskResponse
     plan: PlanResponse
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ErrorResponse(ApiModel):

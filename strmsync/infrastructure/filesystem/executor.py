@@ -42,6 +42,7 @@ class FileSystemExecutor:
         *,
         dry_run: bool = True,
         create_destination: bool = False,
+        overwrite_existing: bool = False,
     ) -> ExecutionResult:
         source_root = self._policy.require_source(Path(task.source_root))
         destination_validation = self._policy.validate_destination(Path(task.destination_root))
@@ -69,6 +70,7 @@ class FileSystemExecutor:
                 source_root=source_root,
                 destination_root=destination_root,
                 dry_run=dry_run,
+                overwrite_existing=overwrite_existing,
             )
             for action in actions
         )
@@ -85,6 +87,7 @@ class FileSystemExecutor:
         source_root: Path,
         destination_root: Path,
         dry_run: bool,
+        overwrite_existing: bool = False,
     ) -> ActionExecution:
         try:
             target = self._target_path(destination_root, action.target_relative_path)
@@ -118,11 +121,20 @@ class FileSystemExecutor:
                         ExecutionStatus.SKIPPED,
                         "target already contains the planned content",
                     )
-                return ActionExecution(
-                    action,
-                    ExecutionStatus.FAILED,
-                    "create refused because target already exists with different content",
-                )
+                if not overwrite_existing:
+                    return ActionExecution(
+                        action,
+                        ExecutionStatus.FAILED,
+                        "create refused because target already exists with different content",
+                    )
+                if not target.is_file():
+                    return ActionExecution(
+                        action,
+                        ExecutionStatus.FAILED,
+                        "create refused because existing target is not a regular file",
+                    )
+                self._write_target(action, source, target)
+                return ActionExecution(action, ExecutionStatus.EXECUTED, f"overwrote {target}")
 
             self._write_target(action, source, target)
             return ActionExecution(action, ExecutionStatus.EXECUTED, f"wrote {target}")

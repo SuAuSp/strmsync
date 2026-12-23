@@ -1016,6 +1016,8 @@ input[readonly] { background: var(--surface-2); color: var(--muted); cursor: def
 .quick-add-presets { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 
 .warning:not(.state) { margin: 14px 0 0; padding: 11px 13px; border-radius: var(--radius-sm); border: 1px solid var(--warn-line); background: var(--warn-bg); font-size: 13px; }
+.preview-warning { margin: 0 0 14px !important; }
+.safety-check { margin-top: 14px; }
 .errors { color: var(--danger); }
 .preview-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .preview-metrics span { padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; }

@@ -87,6 +87,7 @@
       const versionCount = taskForm.querySelectorAll(".version-group").length;
       const ruleCount = taskForm.querySelectorAll(".rule-group").length;
       const mappingCount = taskForm.querySelectorAll(".mapping-row").length;
+      const overwriteExisting = Boolean(taskForm.elements.namedItem("overwrite_existing")?.checked);
       const rows = [
         ["任务标识", key],
         ["源目录", src],
@@ -94,6 +95,7 @@
         ["集数范围", `第 ${firstEp} 集 ～ ${lastEp === "不限" ? "不限" : `第 ${lastEp} 集`}`],
         ["版本与规则", `${versionCount} 个版本，共 ${ruleCount} 条文件规则`],
         ["路径映射", mappingCount ? `${mappingCount} 条前缀映射` : "无"],
+        ["已有同名文件", overwriteExisting ? "允许覆盖更新" : "拒绝覆盖（默认）"],
       ];
       summary.replaceChildren(...rows.map(([label, value]) => {
         const row = document.createElement("div");

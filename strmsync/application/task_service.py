@@ -16,6 +16,10 @@ from strmsync.application.ports import (
     ScannerPort,
     UnitOfWorkFactory,
 )
+from strmsync.application.target_checks import (
+    count_existing_different_targets,
+    existing_target_warning,
+)
 from strmsync.domain import PreviousState, build_plan
 from strmsync.domain.validation import validate_task
 from strmsync.infrastructure.filesystem import PathStatus
@@ -81,6 +85,7 @@ class TaskService:
             stored = unit_of_work.tasks.save(
                 draft.config,
                 create_destination_if_missing=draft.create_destination_if_missing,
+                overwrite_existing=draft.overwrite_existing,
             )
             unit_of_work.commit()
             return stored
@@ -156,6 +161,7 @@ class TaskService:
             stored = unit_of_work.tasks.save(
                 draft.config,
                 create_destination_if_missing=draft.create_destination_if_missing,
+                overwrite_existing=draft.overwrite_existing,
             )
             unit_of_work.commit()
             return stored
@@ -207,6 +213,18 @@ class TaskService:
             plan = build_plan(draft.config, previous, current)
             if plan.conflicts:
                 errors.append("synchronization preview contains conflicts")
+            if destination.status is PathStatus.EXISTING:
+                existing_count = count_existing_different_targets(
+                    source.path,
+                    destination.path,
+                    plan.actions,
+                )
+                warning = existing_target_warning(
+                    existing_count,
+                    overwrite_existing=draft.overwrite_existing,
+                )
+                if warning is not None:
+                    warnings.append(warning)
         return TaskPreparation(
             draft=draft,
             source=source,

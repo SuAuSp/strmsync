@@ -6,5 +6,5 @@
 <div class="page-heading">
   <div><a class="back-link" href="/tasks/{{ task.id }}">← 返回任务详情</a><h1>{{ task.config.task_key }} · dry-run 预览</h1></div>
 </div>
-<section class="panel">{% include "plan_details.html" %}</section>
+<section class="panel">{% for warning in warnings %}<p class="warning preview-warning" role="status">{{ warning }}</p>{% endfor %}{% include "plan_details.html" %}</section>
 {% endblock %}

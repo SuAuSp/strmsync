@@ -509,3 +509,80 @@ async def test_step_validation_notices_and_locked_roots_in_edit_flow(
     steady = await client.post(f"/api/tasks/{task_id}/scan")
     assert steady.status_code == 200
     assert steady.json()["plan"]["summary"]["update_count"] == 0
+
+
+@pytest.mark.anyio
+async def test_overwrite_existing_toggle_adopts_preexisting_files_and_warns_in_preview(
+    api: tuple[httpx.AsyncClient, Path, Path, Path],
+) -> None:
+    client, source, destination, _ = api
+    (source / "Show [01].mp4").write_bytes(b"video1")
+    (source / "Show [02].mp4").write_bytes(b"video2")
+    (destination / "S01E01.strm").write_text("/old/Show [01].mp4\n", encoding="utf-8")
+    (destination / "S01E02.strm").write_text("/old/Show [02].mp4\n", encoding="utf-8")
+
+    prep = await client.post("/api/tasks/prepare", json=task_payload(source, destination))
+    assert prep.status_code == 200
+    assert any("2 个内容不同的同名文件" in warning for warning in prep.json()["warnings"])
+
+    created = await create_task(client, source, destination)
+    task_id = created["id"]
+    assert created["overwrite_existing"] is False
+
+    preview = await client.post(f"/api/tasks/{task_id}/preview")
+    assert preview.status_code == 200
+    assert any("2 个内容不同的同名文件" in warning for warning in preview.json()["warnings"])
+
+    preview_html = await client.get(f"/tasks/{task_id}/preview")
+    assert "2 个内容不同的同名文件" in preview_html.text
+
+    refused = await client.post(f"/api/tasks/{task_id}/scan")
+    assert refused.status_code == 200
+    assert refused.json()["status"] == "failed"
+    logs = (await client.get(f"/api/tasks/{task_id}/logs")).json()
+    assert "(×2)" in (logs[0]["error"] or "")
+    assert (destination / "S01E01.strm").read_text(encoding="utf-8") == "/old/Show [01].mp4\n"
+
+    # Enable overwrite_existing through HTML form update flow
+    prepared_html = await client.post(
+        f"/tasks/{task_id}/prepare",
+        data=task_form_data(
+            source,
+            destination,
+            task_key="show-s01",
+            overwrite_existing="on",
+        ),
+    )
+    assert prepared_html.status_code == 200
+    assert "已启用覆盖更新" in prepared_html.text
+    updated_html = await client.post(
+        f"/tasks/{task_id}/update",
+        data=task_form_data(
+            source,
+            destination,
+            task_key="show-s01",
+            overwrite_existing="on",
+            preview_token=preview_token(prepared_html),
+        ),
+        follow_redirects=False,
+    )
+    assert updated_html.status_code == 303
+
+    detail_html = await client.get(f"/tasks/{task_id}")
+    assert "允许覆盖更新" in detail_html.text
+
+    adopted = await client.post(f"/api/tasks/{task_id}/scan")
+    assert adopted.status_code == 200
+    assert adopted.json()["status"] == "succeeded"
+    assert (destination / "S01E01.strm").read_text(encoding="utf-8") == (
+        "/videos/source/Show [01].mp4\n"
+    )
+    assert (destination / "S01E02.strm").read_text(encoding="utf-8") == (
+        "/videos/source/Show [02].mp4\n"
+    )
+
+    # Second scan is now steady because both targets are adopted into managed state.
+    steady = await client.post(f"/api/tasks/{task_id}/scan")
+    assert steady.status_code == 200
+    assert steady.json()["plan"]["summary"]["create_count"] == 0
+    assert steady.json()["plan"]["summary"]["update_count"] == 0

@@ -28,7 +28,11 @@ from strmsync.infrastructure.filesystem import (
 
 class TaskRepositoryPort(Protocol):
     def save(
-        self, task: TaskConfig, *, create_destination_if_missing: bool = False
+        self,
+        task: TaskConfig,
+        *,
+        create_destination_if_missing: bool = False,
+        overwrite_existing: bool = False,
     ) -> StoredTask: ...
 
     def get(self, task_id: int) -> StoredTask | None: ...
@@ -109,6 +113,7 @@ class ExecutorPort(Protocol):
         *,
         dry_run: bool = True,
         create_destination: bool = False,
+        overwrite_existing: bool = False,
     ) -> ExecutionResult: ...
 
 

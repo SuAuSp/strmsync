@@ -1,5 +1,6 @@
 """Single-task synchronization orchestration."""
 
+from collections import Counter
 from pathlib import Path
 
 from strmsync.application.exceptions import SyncExecutionError, TaskNotFoundError
@@ -10,7 +11,21 @@ from strmsync.application.models import (
     SyncRunStatus,
 )
 from strmsync.application.ports import ExecutorPort, ScannerPort, UnitOfWorkFactory
+from strmsync.application.target_checks import (
+    count_existing_different_targets,
+    existing_target_warning,
+)
 from strmsync.domain import build_plan
+from strmsync.infrastructure.filesystem import ExecutionResult
+
+
+def _summarize_execution_errors(execution: ExecutionResult) -> str:
+    counts = Counter(item.message for item in execution.results if not item.succeeded)
+    parts = [
+        f"{message} (×{count})" if count > 1 else message
+        for message, count in counts.items()
+    ]
+    return "; ".join(parts)
 
 
 class SyncService:
@@ -31,7 +46,18 @@ class SyncService:
                 raise TaskNotFoundError(f"task does not exist: {task_id}")
             previous = unit_of_work.states.get_previous_state(task_id)
         current = self._scanner.scan(Path(task.config.source_root))
-        return SyncPreview(task, current, build_plan(task.config, previous, current))
+        plan = build_plan(task.config, previous, current)
+        existing_count = count_existing_different_targets(
+            Path(task.config.source_root),
+            Path(task.config.destination_root),
+            plan.actions,
+        )
+        warning = existing_target_warning(
+            existing_count,
+            overwrite_existing=task.overwrite_existing,
+        )
+        warnings = (warning,) if warning is not None else ()
+        return SyncPreview(task, current, plan, warnings=warnings)
 
     def scan_once(self, task_id: int) -> SyncOutcome:
         preview = self.preview(task_id)
@@ -49,6 +75,7 @@ class SyncService:
                 preview.plan.actions,
                 dry_run=False,
                 create_destination=preview.task.create_destination_if_missing,
+                overwrite_existing=preview.task.overwrite_existing,
             )
         except Exception as error:
             self._record_failure(run_id, error)
@@ -56,9 +83,7 @@ class SyncService:
 
         if not execution.succeeded:
             status = SyncRunStatus.FAILED
-            execution_error = "; ".join(
-                item.message for item in execution.results if not item.succeeded
-            )
+            execution_error = _summarize_execution_errors(execution)
         elif preview.plan.conflicts:
             status = SyncRunStatus.CONFLICT
             execution_error = "synchronization plan contains conflicts"

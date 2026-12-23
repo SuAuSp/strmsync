@@ -347,7 +347,11 @@ def create_app(
     @app.post("/api/tasks/{task_id}/preview", response_model=PreviewResponse)
     async def preview(task_id: int, request: Request) -> PreviewResponse:
         value = _runtime(request).sync.preview(task_id)
-        return PreviewResponse(task=task_response(value.task), plan=plan_response(value.plan))
+        return PreviewResponse(
+            task=task_response(value.task),
+            plan=plan_response(value.plan),
+            warnings=list(value.warnings),
+        )
 
     @app.post("/api/tasks/{task_id}/scan", response_model=SyncResultResponse)
     async def scan(task_id: int, request: Request) -> SyncResultResponse:
