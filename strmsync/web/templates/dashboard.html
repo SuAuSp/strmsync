@@ -12,11 +12,11 @@
 </div>
 {% if overviews %}
 <section class="overview-summary" aria-label="全局统计">
-  <div class="stat-pill"><span>全部任务</span><strong>{{ stats.total }}</strong></div>
-  <div class="stat-pill stat-running"><span>运行中</span><strong>{{ stats.running }}</strong></div>
-  <div class="stat-pill"><span>已暂停</span><strong>{{ stats.paused }}</strong></div>
-  <div class="stat-pill {% if stats.issues %}stat-danger{% endif %}"><span>异常 / 冲突</span><strong>{{ stats.issues }}</strong></div>
-  <div class="stat-pill"><span>已管理目标</span><strong>{{ stats.targets }}</strong></div>
+  <div class="stat-pill"><span class="stat-pill-label"><i class="kpi-dot kpi-accent" aria-hidden="true"></i>全部任务</span><strong>{{ stats.total }}</strong></div>
+  <div class="stat-pill stat-running"><span class="stat-pill-label"><i class="kpi-dot kpi-ok" aria-hidden="true"></i>运行中</span><strong>{{ stats.running }}</strong></div>
+  <div class="stat-pill"><span class="stat-pill-label"><i class="kpi-dot kpi-muted" aria-hidden="true"></i>已暂停</span><strong>{{ stats.paused }}</strong></div>
+  <div class="stat-pill {% if stats.issues %}stat-danger{% endif %}"><span class="stat-pill-label"><i class="kpi-dot {% if stats.issues %}kpi-danger{% else %}kpi-muted{% endif %}" aria-hidden="true"></i>异常 / 冲突</span><strong>{{ stats.issues }}</strong></div>
+  <div class="stat-pill"><span class="stat-pill-label"><i class="kpi-dot kpi-accent" aria-hidden="true"></i>已管理目标</span><strong>{{ stats.targets }}</strong></div>
 </section>
 <section class="dashboard-surface">
   <div class="dashboard-toolbar" id="dashboard-toolbar">
@@ -51,7 +51,7 @@
       {% set is_running = item.schedule and item.schedule.enabled %}
       {% set has_issue = item.latest_run and item.latest_run.status.value in ['failed', 'conflict'] %}
       {% set search_text = (item.task.config.task_key ~ ' ' ~ item.task.config.source_root ~ ' ' ~ item.task.config.destination_root)|lower %}
-      <article class="task-card" data-task-card data-card-href="/tasks/{{ item.task.id }}" data-search="{{ search_text }}" data-state="{{ 'running' if is_running else 'paused' }}" data-issue="{{ 'true' if has_issue else 'false' }}">
+      <article class="task-card" data-task-card data-card-href="/tasks/{{ item.task.id }}" data-search="{{ search_text }}" data-state="{{ 'running' if is_running else 'paused' }}" data-issue="{{ 'true' if has_issue else 'false' }}" data-scanning="{{ 'true' if is_scanning else 'false' }}">
         <div class="task-card-heading">
           <div class="task-card-title">
             <span class="sidebar-dot {% if is_scanning %}dot-active{% elif is_running %}dot-running{% else %}dot-paused{% endif %}" aria-hidden="true"></span>
@@ -60,7 +60,7 @@
           </div>
           {% if is_scanning %}<span class="state active">扫描中</span>{% elif is_running %}<span class="state running">运行中</span>{% else %}<span class="state paused">已暂停</span>{% endif %}
         </div>
-        <div class="task-path-line" title="{{ item.task.config.source_root }}">
+        <div class="task-path-line" title="{{ item.task.config.source_root }} → {{ item.task.config.destination_root }}">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
           <span>{{ item.task.config.source_root }}</span>
         </div>
@@ -68,10 +68,10 @@
           <div><dt>已管理目标</dt><dd>{{ item.managed_target_count }}</dd></div>
           <div><dt>同步间隔</dt><dd>{% if item.schedule %}{{ item.schedule.interval_seconds }}s{% else %}未设置{% endif %}</dd></div>
           <div><dt>最近结果</dt><dd>{% if item.latest_run %}<span class="state {{ item.latest_run.status.value|run_status_tone }}" data-status="{{ item.latest_run.status.value }}">{{ item.latest_run.status.value|run_status_label }}</span>{% else %}未运行{% endif %}</dd></div>
-          <div class="metric-wide"><dt>最近扫描</dt><dd>{% if item.latest_run %}<time datetime="{{ item.latest_run.started_at|iso_utc }}" data-localtime>{{ item.latest_run.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}—{% endif %}</dd></div>
-          <div class="metric-wide"><dt>下次运行</dt><dd>{% if is_running and item.schedule.next_run_at %}<time datetime="{{ item.schedule.next_run_at|iso_utc }}" data-localtime>{{ item.schedule.next_run_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}—{% endif %}</dd></div>
+          <div class="metric-wide"><dt>最近扫描</dt><dd>{% if item.latest_run %}<time datetime="{{ item.latest_run.started_at|iso_utc }}" data-localtime data-compact-time>{{ item.latest_run.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}—{% endif %}</dd></div>
+          <div class="metric-wide"><dt>下次运行</dt><dd>{% if is_running and item.schedule.next_run_at %}<time datetime="{{ item.schedule.next_run_at|iso_utc }}" data-localtime data-compact-time>{{ item.schedule.next_run_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}—{% endif %}</dd></div>
         </dl>
-        {% if item.latest_run and item.latest_run.error %}<p class="error-line">{{ item.latest_run.error }}</p>{% endif %}
+        {% if item.latest_run and item.latest_run.error and item.latest_run.status.value != 'conflict' %}<p class="error-line">{{ item.latest_run.error }}</p>{% endif %}
         <div class="task-card-footer">
           <div class="task-card-actions">
             <form method="post" action="/tasks/{{ item.task.id }}/scan" data-busy="扫描中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">扫描</button></form>
@@ -146,6 +146,9 @@
 </section>
 {% else %}
 <section class="empty-state">
+  <span class="empty-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+  </span>
   <strong>还没有同步任务</strong>
   <p>创建第一个任务，先进行安全预览，再决定是否写入目标目录。</p>
   <a class="primary-action" href="/tasks/new">创建任务</a>

@@ -4,10 +4,13 @@
 {% block sidebar %}{% with current_task_id=overview.task.id %}{% include "task_sidebar.html" %}{% endwith %}{% endblock %}
 {% block content %}
 <div class="page-heading">
-  <div>
+  <div class="detail-heading-main">
     <a class="back-link" href="/">← 返回任务总览</a>
     <h1>{{ overview.task.config.task_key }}</h1>
-    <p><code>{{ overview.task.config.source_root }}</code> → <code>{{ overview.task.config.destination_root }}</code></p>
+    <div class="path-pair">
+      <div class="path-pair-row"><span class="path-tag">源</span><code>{{ overview.task.config.source_root }}</code></div>
+      <div class="path-pair-row"><span class="path-tag">目标</span><code>{{ overview.task.config.destination_root }}</code></div>
+    </div>
   </div>
   {% if overview.schedule and overview.schedule.enabled %}<span id="task-state-badge" class="state running">运行中</span>{% else %}<span id="task-state-badge" class="state paused">已暂停</span>{% endif %}
 </div>
@@ -49,7 +52,7 @@
     </button>
   </form>
 </div>
-<p id="live-status" class="live-bar" role="status" data-task-events="/tasks/{{ overview.task.id }}/events">实时状态连接后将自动更新。</p>
+<p id="live-status" class="live-bar" role="status" data-live-state="connecting" data-task-events="/tasks/{{ overview.task.id }}/events"><span class="live-dot" aria-hidden="true"></span><span class="live-text">实时状态连接后将自动更新。</span></p>
 <div class="detail-columns">
   <section class="panel"><h2>任务配置</h2><dl class="details">
     <div><dt>源目录</dt><dd><code>{{ overview.task.config.source_root }}</code></dd></div>

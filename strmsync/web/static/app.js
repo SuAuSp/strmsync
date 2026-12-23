@@ -7,7 +7,31 @@
     conflict: "存在冲突",
   };
 
+  function formatCompactLocalTime(date, now) {
+    const pad = (value) => String(value).padStart(2, "0");
+    const diffSeconds = Math.round((date.getTime() - now.getTime()) / 1000);
+    const absSeconds = Math.abs(diffSeconds);
+    if (absSeconds < 60) {
+      return diffSeconds >= 0 ? "即将运行" : "刚刚";
+    }
+    if (absSeconds < 3600) {
+      const minutes = Math.max(1, Math.round(absSeconds / 60));
+      return diffSeconds >= 0 ? `${minutes} 分钟后` : `${minutes} 分钟前`;
+    }
+    const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const sameDay =
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate();
+    if (sameDay) return `今天 ${hm}`;
+    if (date.getFullYear() === now.getFullYear()) {
+      return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`;
+    }
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`;
+  }
+
   function formatLocalTimes(root = document) {
+    const now = new Date();
     root.querySelectorAll("time[data-localtime]").forEach((element) => {
       const iso = element.getAttribute("datetime");
       if (!iso) return;
@@ -16,11 +40,18 @@
       const pad = (value) => String(value).padStart(2, "0");
       const local = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
         `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-      if (!element.title) element.title = element.textContent.trim();
-      element.textContent = local;
+      element.title = local;
+      element.textContent = element.hasAttribute("data-compact-time")
+        ? formatCompactLocalTime(date, now)
+        : local;
     });
   }
   formatLocalTimes();
+  if (document.querySelector("time[data-compact-time]")) {
+    setInterval(() => {
+      if (document.visibilityState !== "hidden") formatLocalTimes();
+    }, 30000);
+  }
 
   const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
     (value) => value.toString(16).padStart(2, "0")).join("");
@@ -786,6 +817,11 @@
   const status = document.querySelector("[data-task-events]");
   if (status && window.EventSource) {
     const stream = new EventSource(status.dataset.taskEvents);
+    const liveText = status.querySelector(".live-text") || status;
+    const setLiveStatus = (text, state) => {
+      liveText.textContent = text;
+      status.dataset.liveState = state;
+    };
     const history = document.querySelector("#run-history");
     const targetsContainer = document.querySelector("#managed-targets");
     const stateBadge = document.querySelector("#task-state-badge");
@@ -794,7 +830,10 @@
     stream.addEventListener("task", (event) => {
       const data = JSON.parse(event.data);
       const latestLabel = data.latest_status ? (RUN_STATUS_LABELS[data.latest_status] || data.latest_status) : "";
-      status.textContent = `实时状态：${data.enabled ? "运行中" : "已暂停"} · 已管理 ${data.managed_target_count} 个目标${latestLabel ? ` · 最近结果 ${latestLabel}` : ""}`;
+      setLiveStatus(
+        `实时状态：${data.enabled ? "运行中" : "已暂停"} · 已管理 ${data.managed_target_count} 个目标${latestLabel ? ` · 最近结果 ${latestLabel}` : ""}`,
+        "connected",
+      );
       if (stateBadge) {
         const scanning = data.latest_status === "running";
         stateBadge.className = `state ${scanning ? "active" : (data.enabled ? "running" : "paused")}`;
@@ -845,9 +884,9 @@
     });
     stream.addEventListener("removed", () => {
       stream.close();
-      status.textContent = "任务已删除。";
+      setLiveStatus("任务已删除。", "closed");
     });
-    stream.onerror = () => { status.textContent = "实时状态连接中断，浏览器将自动重连。"; };
+    stream.onerror = () => { setLiveStatus("实时状态连接中断，浏览器将自动重连。", "error"); };
   }
 
   const destination = document.querySelector("#destination-root");

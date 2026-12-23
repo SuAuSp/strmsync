@@ -2,8 +2,12 @@
 <div class="target-list">
   {% for target in managed_targets %}
   <details data-target-key="ep-{{ target.episode }}-{{ loop.index0 }}">
-    <summary>第 {{ target.episode }} 集 · <code>{{ target.target_relative_path }}</code> <span class="muted">（{{ target.versions|length }} 个版本）</span></summary>
-    <ol>
+    <summary class="target-summary">
+      <span class="ep-badge">第 {{ target.episode }} 集</span>
+      <code class="target-path">{{ target.target_relative_path }}</code>
+      <span class="target-ver-count">{{ target.versions|length }} 个版本</span>
+    </summary>
+    <ol class="target-versions">
       {% for version in target.versions %}
       <li><code>{{ version.source_relative_path }}</code>{% if version.source_relative_path == target.active_source %} <span class="state running">当前</span>{% endif %}</li>
       {% endfor %}

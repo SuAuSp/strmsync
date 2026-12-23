@@ -1,7 +1,12 @@
 {% macro render_run(run) %}
-<div><span class="state {{ run.status.value|run_status_tone }}" data-status="{{ run.status.value }}">{{ run.status.value|run_status_label }}</span><strong>#{{ run.id }}</strong><span><time datetime="{{ run.started_at|iso_utc }}" data-localtime>{{ run.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time></span><span>创建 {{ run.summary.create_count }} · 更新 {{ run.summary.update_count }} · 删除 {{ run.summary.delete_count }}</span></div>
-{% if run.error %}<p class="error-line">{{ run.error }}</p>{% endif %}
-{% if run.actions %}<details data-log-key="run-{{ run.id }}"><summary>查看 {{ run.actions|length }} 条动作日志</summary><ul class="action-list">{% for action in run.actions %}<li><span class="action-tag">{{ action.action_type|action_type_label }}</span> <code>{{ action.target_relative_path }}</code> — <span class="action-status action-status-{{ action.status }}">{{ action.status|action_status_label }}</span>{% if action.message %}：{{ action.message }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+<div class="run-row">
+  <span class="state {{ run.status.value|run_status_tone }}" data-status="{{ run.status.value }}">{{ run.status.value|run_status_label }}</span>
+  <strong class="run-id">#{{ run.id }}</strong>
+  <span class="run-time"><time datetime="{{ run.started_at|iso_utc }}" data-localtime>{{ run.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time></span>
+  <span class="run-deltas" aria-label="创建 {{ run.summary.create_count }} · 更新 {{ run.summary.update_count }} · 删除 {{ run.summary.delete_count }}"><span class="delta-chip{% if run.summary.create_count %} delta-create{% endif %}">+{{ run.summary.create_count }} 创建</span><span class="delta-chip{% if run.summary.update_count %} delta-update{% endif %}">~{{ run.summary.update_count }} 更新</span><span class="delta-chip{% if run.summary.delete_count %} delta-delete{% endif %}">-{{ run.summary.delete_count }} 删除</span></span>
+</div>
+{% if run.error %}<p class="error-line">{{ '存在目标文件冲突，请点击上方「dry-run 预览」查看具体冲突来源' if run.error == 'synchronization plan contains conflicts' else run.error }}</p>{% endif %}
+{% if run.actions %}<details class="run-actions-details" data-log-key="run-{{ run.id }}"><summary>查看 {{ run.actions|length }} 条动作日志</summary><ul class="action-list">{% for action in run.actions %}<li><span class="action-tag">{{ action.action_type|action_type_label }}</span> <code>{{ action.target_relative_path }}</code> — <span class="action-status action-status-{{ action.status }}">{{ action.status|action_status_label }}</span>{% if action.message %}：{{ action.message }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
 {% endmacro %}
   {% if history %}
   {% set noop_runs = history|selectattr('status.value', 'equalto', 'succeeded')|rejectattr('actions')|list %}
