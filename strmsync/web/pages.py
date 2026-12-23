@@ -869,6 +869,11 @@ async def task_events(task_id: int, request: Request) -> StreamingResponse:
                 and overview.schedule.next_run_at
                 else None
             )
+            latest_started_iso = (
+                _iso_utc(overview.latest_run.started_at)
+                if overview.latest_run
+                else None
+            )
             status_payload = json.dumps(
                 {
                     "enabled": bool(
@@ -882,6 +887,7 @@ async def task_events(task_id: int, request: Request) -> StreamingResponse:
                         if overview.latest_run
                         else None
                     ),
+                    "latest_started_at": latest_started_iso,
                     "managed_target_count": overview.managed_target_count,
                     "interval_seconds": (
                         overview.schedule.interval_seconds

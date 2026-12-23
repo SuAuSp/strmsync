@@ -6,6 +6,13 @@
     failed: "失败",
     conflict: "存在冲突",
   };
+  const RUN_STATUS_TONES = {
+    running: "active",
+    dry_run: "paused",
+    succeeded: "running",
+    failed: "danger",
+    conflict: "warning",
+  };
 
   function formatCompactLocalTime(date, now) {
     const pad = (value) => String(value).padStart(2, "0");
@@ -827,6 +834,8 @@
     const stateBadge = document.querySelector("#task-state-badge");
     const targetCount = document.querySelector("#managed-target-count");
     const nextRunCell = document.querySelector("[data-schedule-next] dd");
+    const intervalCell = document.querySelector("[data-schedule-interval] dd");
+    const latestRunCell = document.querySelector("[data-latest-run]");
     stream.addEventListener("task", (event) => {
       const data = JSON.parse(event.data);
       const latestLabel = data.latest_status ? (RUN_STATUS_LABELS[data.latest_status] || data.latest_status) : "";
@@ -851,6 +860,40 @@
       if (targetCount && data.managed_target_count !== undefined) {
         targetCount.textContent = String(data.managed_target_count);
       }
+      if (latestRunCell) {
+        if (data.latest_status) {
+          const badge = document.createElement("span");
+          badge.className = `state ${RUN_STATUS_TONES[data.latest_status] || "paused"}`;
+          badge.dataset.status = data.latest_status;
+          badge.textContent = latestLabel;
+          const nodes = [badge];
+          if (data.latest_started_at) {
+            const time = document.createElement("time");
+            time.setAttribute("datetime", data.latest_started_at);
+            time.dataset.localtime = "";
+            time.dataset.compactTime = "";
+            time.textContent = data.latest_started_at;
+            nodes.push(time);
+          }
+          latestRunCell.replaceChildren(...nodes);
+          formatLocalTimes(latestRunCell);
+        } else {
+          const muted = document.createElement("span");
+          muted.className = "muted";
+          muted.textContent = "尚未运行";
+          latestRunCell.replaceChildren(muted);
+        }
+      }
+      if (intervalCell) {
+        if (data.interval_seconds !== null && data.interval_seconds !== undefined) {
+          intervalCell.textContent = `${data.interval_seconds} 秒`;
+        } else {
+          const muted = document.createElement("span");
+          muted.className = "muted";
+          muted.textContent = "未设置";
+          intervalCell.replaceChildren(muted);
+        }
+      }
       if (nextRunCell) {
         if (data.enabled && data.next_run_at) {
           const time = document.createElement("time");
@@ -860,7 +903,10 @@
           nextRunCell.replaceChildren(time);
           formatLocalTimes(nextRunCell);
         } else {
-          nextRunCell.textContent = "暂停中";
+          const muted = document.createElement("span");
+          muted.className = "muted";
+          muted.textContent = "暂停中";
+          nextRunCell.replaceChildren(muted);
         }
       }
     });

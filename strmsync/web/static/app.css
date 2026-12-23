@@ -570,27 +570,11 @@ dd { margin: 2px 0 0; font-size: 12.5px; font-weight: 550; font-variant-numeric:
 .dashboard-surface .empty-state { border: 0; border-radius: 0; box-shadow: none; }
 
 /* Detail Page */
-.detail-heading-main { min-width: 0; }
+.detail-heading-main { width: 100%; min-width: 0; }
+.detail-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.detail-title-row h1 { margin-bottom: 0; overflow-wrap: anywhere; }
 .back-link { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12.5px; font-weight: 500; text-decoration: none; margin-bottom: 8px; }
 .back-link:hover { color: var(--accent); }
-.path-pair { display: grid; gap: 4px; margin-top: 6px; }
-.path-pair-row { display: flex; align-items: baseline; gap: 7px; font-size: 12.5px; color: var(--muted); min-width: 0; }
-.path-pair-row code { overflow-wrap: anywhere; color: var(--text); opacity: 0.85; }
-.path-tag {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 34px;
-  padding: 0 6px;
-  height: 19px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-}
 .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .controls form { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
 .controls .delete-form { margin-left: auto; }
@@ -633,7 +617,28 @@ dd { margin: 2px 0 0; font-size: 12.5px; font-weight: 550; font-variant-numeric:
 }
 .live-bar[data-live-state="error"] .live-dot { background: var(--danger); opacity: 1; }
 .live-text { overflow-wrap: anywhere; }
-.detail-columns { display: grid; grid-template-columns: 1.5fr 1fr; gap: 14px; margin-bottom: 14px; }
+.detail-columns { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; margin-bottom: 14px; }
+.detail-columns > .panel + .panel { margin-top: 0; }
+.detail-card { display: flex; flex-direction: column; }
+.latest-run-cell { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.latest-run-cell time { font-size: 12px; color: var(--muted); font-weight: 500; }
+.schedule-control {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.schedule-start-form {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+.schedule-start-form .interval-field { flex: 1; min-width: 0; }
+.schedule-start-form .interval-field input { flex: 1; min-width: 68px; max-width: 112px; width: auto; }
+.schedule-start-form button { flex-shrink: 0; }
+.schedule-pause-form { margin: 0; }
+.schedule-pause-form button { width: 100%; }
 .panel h2 { font-size: 15px; font-weight: 650; letter-spacing: -0.015em; margin-bottom: 12px; }
 .details { margin: 0; }
 .details div { display: grid; grid-template-columns: 112px 1fr; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
@@ -1159,7 +1164,10 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
   /* Headings */
   .page-heading { flex-direction:column; align-items:stretch; }
   .page-heading { gap: 12px; margin-bottom: 14px; }
+  .page-heading.dashboard-heading { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+  .page-heading.dashboard-heading .primary-action { align-self: auto; height: 34px; padding: 0 12px; font-size: 12.5px; flex-shrink: 0; }
   .page-heading h1 { font-size: 19px; }
+  .page-heading > .state { align-self: flex-start; }
   .page-heading .primary-action { align-self: stretch; height: 40px; }
 
   /* Overview KPI Strip */
@@ -1212,31 +1220,20 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
     gap: 8px;
   }
   .controls > .button-link,
-  .controls > form button { width: 100%; height: 38px; }
+  .controls > form button { width: 100%; height: 36px; }
+  .controls > form:first-child button { height: 40px; }
   .controls > form { grid-column: 1 / -1; display: flex; width: 100%; }
-  .controls > form:has(.interval-field) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px;
-  }
-  .controls > form:has(.interval-field) .interval-field {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    white-space: nowrap;
-  }
-  .controls > form:has(.interval-field) .interval-field input {
-    flex: 1;
-    min-width: 72px;
-    width: auto;
-    height: 38px;
-    min-height: 38px;
-  }
-  .controls > form:has(.interval-field) button { width: auto; padding: 0 14px; }
   .controls .delete-form { margin-left: 0; }
-  .live-bar { margin-bottom: 12px; font-size: 12px; padding: 6px 10px; border-radius: 10px; }
-  .details div { grid-template-columns: 84px minmax(0, 1fr); gap: 8px; padding: 8px 0; font-size: 13px; }
+  .controls .delete-form button { height: 34px; font-size: 12.5px; }
+  .schedule-control { padding-top: 10px; }
+  .schedule-start-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+  .schedule-start-form .interval-field { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12px; }
+  .schedule-start-form .interval-field input { max-width: none; height: 38px; min-height: 38px; }
+  .schedule-start-form button, .schedule-pause-form button { height: 38px; padding: 0 12px; }
+  .live-bar { display: flex; width: 100%; align-items: flex-start; margin-bottom: 12px; font-size: 12px; padding: 7px 11px; border-radius: 10px; }
+  .live-dot { margin-top: 5px; }
+  .details div { grid-template-columns: 82px minmax(0, 1fr); gap: 8px; padding: 8px 0; font-size: 13px; }
+  .rule-readonly-card { padding: 10px 12px; }
   .run-list > div {
     display: flex;
     flex-wrap: wrap;
@@ -1249,7 +1246,8 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
   .run-deltas { flex: 1 0 100%; justify-content: flex-start; margin-top: 1px; }
   .run-actions-details { padding-left: 6px; }
   .noop-runs > .run-list { margin-left: 8px; }
-  .target-list summary.target-summary { padding: 9px 2px; gap: 6px; }
+  .target-list summary.target-summary { padding: 9px 2px; gap: 6px; flex-wrap: nowrap; }
+  .target-path { flex: 1; min-width: 0; }
   .target-versions { margin-left: 10px; padding-left: 14px; }
 
   /* 4-Step Task Form */

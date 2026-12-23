@@ -3,18 +3,22 @@
 {% block title %}{{ overview.task.config.task_key }} · StrmSync{% endblock %}
 {% block sidebar %}{% with current_task_id=overview.task.id %}{% include "task_sidebar.html" %}{% endwith %}{% endblock %}
 {% block content %}
-<div class="page-heading">
+<div class="page-heading detail-page-heading">
   <div class="detail-heading-main">
     <a class="back-link" href="/">← 返回任务总览</a>
-    <h1>{{ overview.task.config.task_key }}</h1>
-    <div class="path-pair">
-      <div class="path-pair-row"><span class="path-tag">源</span><code>{{ overview.task.config.source_root }}</code></div>
-      <div class="path-pair-row"><span class="path-tag">目标</span><code>{{ overview.task.config.destination_root }}</code></div>
+    <div class="detail-title-row">
+      <h1>{{ overview.task.config.task_key }}</h1>
+      {% if overview.schedule and overview.schedule.enabled %}<span id="task-state-badge" class="state running">运行中</span>{% else %}<span id="task-state-badge" class="state paused">已暂停</span>{% endif %}
     </div>
   </div>
-  {% if overview.schedule and overview.schedule.enabled %}<span id="task-state-badge" class="state running">运行中</span>{% else %}<span id="task-state-badge" class="state paused">已暂停</span>{% endif %}
 </div>
 <div class="controls">
+  <form method="post" action="/tasks/{{ overview.task.id }}/scan" data-busy="扫描中…">
+    <button class="primary-action" type="submit">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      <span>立即扫描</span>
+    </button>
+  </form>
   <a class="button-link" href="/tasks/{{ overview.task.id }}/preview">
     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
     <span>dry-run 预览</span>
@@ -23,28 +27,6 @@
     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
     <span>编辑任务</span>
   </a>
-  <form method="post" action="/tasks/{{ overview.task.id }}/scan" data-busy="扫描中…">
-    <button class="primary-action" type="submit">
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-      <span>立即扫描</span>
-    </button>
-  </form>
-  {% if overview.schedule and overview.schedule.enabled %}
-  <form method="post" action="/tasks/{{ overview.task.id }}/schedule/pause" data-busy="暂停中…">
-    <button type="submit">
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-      <span>暂停调度</span>
-    </button>
-  </form>
-  {% else %}
-  <form method="post" action="/tasks/{{ overview.task.id }}/schedule/start" data-busy="启动中…">
-    <label class="interval-field">间隔（秒） <input name="interval_seconds" type="number" min="1" value="{{ overview.schedule.interval_seconds if overview.schedule else 1800 }}"></label>
-    <button type="submit">
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-      <span>启动调度</span>
-    </button>
-  </form>
-  {% endif %}
   <form class="delete-form" method="post" action="/tasks/{{ overview.task.id }}/delete" data-confirm="只删除任务记录，不删除媒体文件。确认继续？" data-busy="删除中…">
     <button class="danger-button" type="submit">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
@@ -54,14 +36,55 @@
 </div>
 <p id="live-status" class="live-bar" role="status" data-live-state="connecting" data-task-events="/tasks/{{ overview.task.id }}/events"><span class="live-dot" aria-hidden="true"></span><span class="live-text">实时状态连接后将自动更新。</span></p>
 <div class="detail-columns">
-  <section class="panel"><h2>任务配置</h2><dl class="details">
-    <div><dt>源目录</dt><dd><code>{{ overview.task.config.source_root }}</code></dd></div>
-    <div><dt>目标目录</dt><dd><code>{{ overview.task.config.destination_root }}</code></dd></div>
-    <div><dt>集数范围</dt><dd>{{ overview.task.config.first_episode }} ～ {{ overview.task.config.last_episode if overview.task.config.last_episode is not none else '不限' }}</dd></div>
-    <div><dt>文件规则</dt><dd>{{ overview.task.config.rules|length }} 条（{{ versions|length }} 个版本）</dd></div>
-    <div><dt>已管理目标</dt><dd id="managed-target-count">{{ overview.managed_target_count }}</dd></div>
-  </dl></section>
-  <section class="panel"><h2>调度状态</h2>{% if overview.schedule %}<dl class="details"><div><dt>间隔</dt><dd>{{ overview.schedule.interval_seconds }} 秒</dd></div><div data-schedule-next><dt>下次运行</dt><dd>{% if overview.schedule.enabled and overview.schedule.next_run_at %}<time datetime="{{ overview.schedule.next_run_at|iso_utc }}" data-localtime>{{ overview.schedule.next_run_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}暂停中{% endif %}</dd></div></dl>{% else %}<p class="muted">尚未设置自动同步。</p>{% endif %}</section>
+  <section class="panel detail-card">
+    <h2>任务配置</h2>
+    <dl class="details">
+      <div><dt>源目录</dt><dd><code>{{ overview.task.config.source_root }}</code></dd></div>
+      <div><dt>目标目录</dt><dd><code>{{ overview.task.config.destination_root }}</code></dd></div>
+      <div><dt>集数范围</dt><dd>{{ overview.task.config.first_episode }} ～ {{ overview.task.config.last_episode if overview.task.config.last_episode is not none else '不限' }}</dd></div>
+      <div><dt>规则与映射</dt><dd>{{ overview.task.config.rules|length }} 条规则（{{ versions|length }} 个版本）{% if overview.task.config.path_mappings %} · {{ overview.task.config.path_mappings|length }} 条路径映射{% endif %}</dd></div>
+    </dl>
+  </section>
+  <section class="panel detail-card">
+    <h2>运行与调度</h2>
+    <dl class="details">
+      <div><dt>已管理目标</dt><dd id="managed-target-count">{{ overview.managed_target_count }}</dd></div>
+      <div>
+        <dt>最近扫描</dt>
+        <dd class="latest-run-cell" data-latest-run>
+          {% if overview.latest_run %}
+          <span class="state {{ overview.latest_run.status.value|run_status_tone }}" data-status="{{ overview.latest_run.status.value }}">{{ overview.latest_run.status.value|run_status_label }}</span>
+          <time datetime="{{ overview.latest_run.started_at|iso_utc }}" data-localtime data-compact-time>{{ overview.latest_run.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>
+          {% else %}
+          <span class="muted">尚未运行</span>
+          {% endif %}
+        </dd>
+      </div>
+      <div data-schedule-interval>
+        <dt>同步间隔</dt>
+        <dd>{% if overview.schedule %}{{ overview.schedule.interval_seconds }} 秒{% else %}<span class="muted">未设置</span>{% endif %}</dd>
+      </div>
+      <div data-schedule-next><dt>下次运行</dt><dd>{% if overview.schedule and overview.schedule.enabled and overview.schedule.next_run_at %}<time datetime="{{ overview.schedule.next_run_at|iso_utc }}" data-localtime>{{ overview.schedule.next_run_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}暂停中{% endif %}</dd></div>
+    </dl>
+    <div class="schedule-control">
+      {% if overview.schedule and overview.schedule.enabled %}
+      <form method="post" action="/tasks/{{ overview.task.id }}/schedule/pause" data-busy="暂停中…" class="schedule-pause-form">
+        <button type="submit">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          <span>暂停调度</span>
+        </button>
+      </form>
+      {% else %}
+      <form method="post" action="/tasks/{{ overview.task.id }}/schedule/start" data-busy="启动中…" class="schedule-start-form">
+        <label class="interval-field">间隔（秒） <input name="interval_seconds" type="number" min="1" value="{{ overview.schedule.interval_seconds if overview.schedule else 1800 }}"></label>
+        <button type="submit">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span>启动调度</span>
+        </button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
 </div>
 <section class="panel detail-rules-panel">
   <details>
