@@ -60,7 +60,105 @@
     }, 30000);
   }
 
+  const TASK_SORT_FIELDS = new Set(["updated", "created", "scanned", "name"]);
+  const TASK_NAME_COLLATOR = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+
+  function defaultSortDir(sortBy) {
+    return sortBy === "name" ? "asc" : "desc";
+  }
+
+  function loadTaskSortPreference() {
+    let priorityFirst = true;
+    let sortBy = "updated";
+    let sortDir = defaultSortDir(sortBy);
+    try {
+      const savedPriority = localStorage.getItem("strmsync-sort-priority");
+      if (savedPriority === "0" || savedPriority === "false") {
+        priorityFirst = false;
+      } else if (savedPriority === "1" || savedPriority === "true") {
+        priorityFirst = true;
+      }
+      const savedBy = localStorage.getItem("strmsync-sort-by");
+      if (savedBy && TASK_SORT_FIELDS.has(savedBy)) {
+        sortBy = savedBy;
+        sortDir = defaultSortDir(sortBy);
+        const savedDir = localStorage.getItem("strmsync-sort-dir");
+        if (savedDir === "asc" || savedDir === "desc") {
+          sortDir = savedDir;
+        }
+      }
+    } catch {}
+    return { priorityFirst, sortBy, sortDir };
+  }
+
+  function saveTaskSortPreference(priorityFirst, sortBy, sortDir) {
+    try {
+      localStorage.setItem("strmsync-sort-priority", priorityFirst ? "1" : "0");
+      localStorage.setItem("strmsync-sort-by", sortBy);
+      localStorage.setItem("strmsync-sort-dir", sortDir);
+    } catch {}
+  }
+
+  function parseTimestamp(iso) {
+    if (!iso) return Number.NaN;
+    const value = Date.parse(iso);
+    return Number.isNaN(value) ? Number.NaN : value;
+  }
+
+  function compareTaskItems(a, b, { priorityFirst, sortBy, sortDir }) {
+    const mult = sortDir === "asc" ? 1 : -1;
+    const compareNames = () => TASK_NAME_COLLATOR.compare(a.dataset.name || "", b.dataset.name || "");
+    const compareIds = () => Number(a.dataset.taskId || 0) - Number(b.dataset.taskId || 0);
+    const compareTimestamps = (key, missingLast) => {
+      const ta = parseTimestamp(a.dataset[key] || "");
+      const tb = parseTimestamp(b.dataset[key] || "");
+      const aMissing = Number.isNaN(ta);
+      const bMissing = Number.isNaN(tb);
+      if (aMissing && bMissing) return 0;
+      if (missingLast) {
+        if (aMissing) return 1;
+        if (bMissing) return -1;
+      } else {
+        if (aMissing) return 1 * mult;
+        if (bMissing) return -1 * mult;
+      }
+      return ta === tb ? 0 : (ta < tb ? -1 : 1) * mult;
+    };
+
+    if (priorityFirst) {
+      const ra = Number(a.dataset.statusRank ?? 3);
+      const rb = Number(b.dataset.statusRank ?? 3);
+      if (ra !== rb) return ra - rb;
+    }
+
+    let diff = 0;
+    if (sortBy === "updated") {
+      diff = compareTimestamps("updated", false);
+    } else if (sortBy === "created") {
+      diff = compareTimestamps("created", false);
+    } else if (sortBy === "scanned") {
+      diff = compareTimestamps("scanned", true);
+    } else if (sortBy === "name") {
+      diff = compareNames() * mult;
+    }
+
+    if (diff !== 0) return diff;
+    const nameDiff = compareNames();
+    return nameDiff !== 0 ? nameDiff : compareIds();
+  }
+
+  function sortTaskContainer(container, itemSelector, sortSpec) {
+    if (!container) return;
+    const items = [...container.querySelectorAll(itemSelector)];
+    if (items.length <= 1) return;
+    items.sort((a, b) => compareTaskItems(a, b, sortSpec));
+    container.append(...items);
+  }
+
   const sidebarList = document.querySelector(".sidebar-list");
+  if (sidebarList) {
+    sortTaskContainer(sidebarList, ":scope > .sidebar-task", loadTaskSortPreference());
+  }
   const activeSidebarTask = sidebarList?.querySelector(".sidebar-task.active");
   if (sidebarList && activeSidebarTask) {
     const scrollActiveSidebarTask = () => {
@@ -1064,14 +1162,152 @@
     button.addEventListener("click", () => button.closest("[data-notice]")?.remove());
   });
 
+  const TASK_SORT_LABELS = {
+    updated: "最近更新",
+    created: "创建时间",
+    scanned: "最近扫描",
+    name: "任务名称",
+  };
+  const dashboardToolbar = document.querySelector("#dashboard-toolbar");
+  const toolbarToggle = document.querySelector("#toolbar-toggle");
+  const toolbarControls = document.querySelector("#toolbar-controls");
+  const toolbarResetWrap = document.querySelector("#toolbar-reset-wrap");
+  const toolbarResetBtn = document.querySelector("#toolbar-reset");
   const taskSearch = document.querySelector("#task-search");
   const filterButtons = [...document.querySelectorAll("[data-filter]")];
   const viewButtons = [...document.querySelectorAll("[data-view-mode]")];
+  const sortPriorityButton = document.querySelector("#task-sort-priority");
+  const sortDropdown = document.querySelector("#task-sort-dropdown");
+  const sortTrigger = document.querySelector("#task-sort-trigger");
+  const sortTriggerLabel = sortTrigger?.querySelector("[data-sort-label]");
+  const sortMenu = document.querySelector("#task-sort-menu");
+  const sortOptions = [...document.querySelectorAll("[data-sort-option]")];
+  const sortDirButton = document.querySelector("#task-sort-dir");
   const cardsWrap = document.querySelector("#task-cards-wrap");
+  const taskGrid = document.querySelector("#task-grid");
   const tableWrap = document.querySelector("#task-table-wrap");
+  const tableBody = tableWrap?.querySelector("tbody");
   const taskCards = [...document.querySelectorAll("[data-task-card]")];
   const taskRows = [...document.querySelectorAll("[data-task-row]")];
   const filterEmpty = document.querySelector("#task-filter-empty");
+
+  let activeFilter = "all";
+  let priorityFirst = true;
+  let currentSortBy = "updated";
+  let currentSortDir = "desc";
+  let applyTaskSortFn = null;
+  let applyTaskFilterFn = null;
+
+  function setSortMenuOpen(open) {
+    if (!sortDropdown || !sortTrigger || !sortMenu) return;
+    sortDropdown.classList.toggle("open", open);
+    sortTrigger.setAttribute("aria-expanded", String(open));
+    sortMenu.hidden = !open;
+  }
+
+  function syncToolbarResetVisibility() {
+    if (!toolbarResetWrap) return;
+    const isModified = activeFilter !== "all" || !priorityFirst || currentSortBy !== "updated" || currentSortDir !== "desc";
+    toolbarResetWrap.hidden = !isModified;
+  }
+
+  if (dashboardToolbar && toolbarToggle) {
+    function setToolbarOpen(open) {
+      dashboardToolbar.classList.toggle("controls-open", open);
+      toolbarToggle.setAttribute("aria-expanded", String(open));
+      toolbarToggle.setAttribute("aria-label", open ? "收起视图与筛选选项" : "展开视图与筛选选项");
+      if (!open) setSortMenuOpen(false);
+    }
+    toolbarToggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setToolbarOpen(!dashboardToolbar.classList.contains("controls-open"));
+    });
+    document.addEventListener("click", (event) => {
+      if (sortDropdown?.classList.contains("open") && !sortDropdown.contains(event.target)) {
+        setSortMenuOpen(false);
+      }
+      if (!dashboardToolbar.classList.contains("controls-open")) return;
+      if (toolbarControls?.contains(event.target) || toolbarToggle.contains(event.target)) return;
+      setToolbarOpen(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      if (sortDropdown?.classList.contains("open")) {
+        setSortMenuOpen(false);
+        sortTrigger?.focus();
+        return;
+      }
+      if (dashboardToolbar.classList.contains("controls-open")) {
+        setToolbarOpen(false);
+        toolbarToggle.focus();
+      }
+    });
+  }
+
+  if (sortTrigger && sortDirButton && (taskGrid || tableBody)) {
+    ({ priorityFirst, sortBy: currentSortBy, sortDir: currentSortDir } = loadTaskSortPreference());
+
+    function renderSortControls() {
+      sortTrigger.dataset.sortValue = currentSortBy;
+      if (sortTriggerLabel) sortTriggerLabel.textContent = TASK_SORT_LABELS[currentSortBy] || currentSortBy;
+      sortOptions.forEach((option) => {
+        const selected = option.dataset.sortOption === currentSortBy;
+        option.classList.toggle("active", selected);
+        option.setAttribute("aria-selected", String(selected));
+      });
+      if (sortPriorityButton) {
+        sortPriorityButton.classList.toggle("active", priorityFirst);
+        sortPriorityButton.setAttribute("aria-pressed", String(priorityFirst));
+      }
+      const isAsc = currentSortDir === "asc";
+      sortDirButton.dataset.sortDir = currentSortDir;
+      const label = isAsc ? "正序" : "倒序";
+      const title = isAsc ? "当前：正序（点击切换倒序）" : "当前：倒序（点击切换正序）";
+      sortDirButton.title = title;
+      sortDirButton.setAttribute("aria-label", title);
+      const span = sortDirButton.querySelector("span");
+      if (span) span.textContent = label;
+    }
+
+    function applyTaskSort(persist = false) {
+      renderSortControls();
+      const sortSpec = { priorityFirst, sortBy: currentSortBy, sortDir: currentSortDir };
+      sortTaskContainer(taskGrid, ":scope > [data-task-card]", sortSpec);
+      sortTaskContainer(tableBody, ":scope > [data-task-row]", sortSpec);
+      syncToolbarResetVisibility();
+      if (persist) saveTaskSortPreference(priorityFirst, currentSortBy, currentSortDir);
+    }
+
+    applyTaskSortFn = applyTaskSort;
+    applyTaskSort(false);
+
+    sortPriorityButton?.addEventListener("click", () => {
+      priorityFirst = !priorityFirst;
+      applyTaskSort(true);
+    });
+
+    sortTrigger.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setSortMenuOpen(!sortDropdown?.classList.contains("open"));
+    });
+
+    sortOptions.forEach((option) => {
+      option.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const nextBy = option.dataset.sortOption;
+        setSortMenuOpen(false);
+        if (!nextBy || !TASK_SORT_FIELDS.has(nextBy)) return;
+        currentSortBy = nextBy;
+        currentSortDir = defaultSortDir(currentSortBy);
+        applyTaskSort(true);
+      });
+    });
+
+    sortDirButton.addEventListener("click", () => {
+      currentSortDir = currentSortDir === "desc" ? "asc" : "desc";
+      applyTaskSort(true);
+    });
+  }
 
   if (viewButtons.length && cardsWrap && tableWrap) {
     function applyViewMode(mode) {
@@ -1097,7 +1333,6 @@
   }
 
   if ((taskCards.length || taskRows.length) && (taskSearch || filterButtons.length)) {
-    let activeFilter = "all";
     function matchesItem(element, keyword) {
       const matchesKeyword = !keyword || (element.dataset.search || "").includes(keyword);
       const matchesState = activeFilter === "all" ||
@@ -1118,7 +1353,9 @@
         row.hidden = !matchesItem(row, keyword);
       });
       if (filterEmpty) filterEmpty.hidden = visible > 0;
+      syncToolbarResetVisibility();
     }
+    applyTaskFilterFn = applyTaskFilter;
     taskSearch?.addEventListener("input", applyTaskFilter);
     filterButtons.forEach((button) => {
       button.addEventListener("click", () => {
@@ -1128,6 +1365,17 @@
       });
     });
   }
+
+  toolbarResetBtn?.addEventListener("click", () => {
+    activeFilter = "all";
+    filterButtons.forEach((item) => item.classList.toggle("active", item.dataset.filter === "all"));
+    priorityFirst = true;
+    currentSortBy = "updated";
+    currentSortDir = "desc";
+    applyTaskSortFn?.(true);
+    applyTaskFilterFn?.();
+  });
+  syncToolbarResetVisibility();
 
   const status = document.querySelector("[data-task-events]");
   if (status && window.EventSource) {

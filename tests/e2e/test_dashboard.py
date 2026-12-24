@@ -170,12 +170,18 @@ def test_create_preview_scan_pause_and_receive_live_logs(
             assert page.evaluate("document.documentElement.scrollWidth") <= width, path
         if width <= 440:
             page.goto(url)
+            expect(page.locator("#toolbar-controls")).not_to_be_visible()
+            page.locator("#toolbar-toggle").click()
+            expect(page.locator("#toolbar-controls")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth") <= width
             page.locator('[data-view-mode="table"]').click()
             expect(page.locator("#task-table-wrap")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth") <= width
             page.locator('[data-view-mode="cards"]').click()
             expect(page.locator("#task-cards-wrap")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth") <= width
+            page.locator("#toolbar-toggle").click()
+            expect(page.locator("#toolbar-controls")).not_to_be_visible()
     finally:
         observer.close()
         page.close()
@@ -229,3 +235,145 @@ def test_mobile_narrow_authenticated_pages_have_no_horizontal_overflow(
             server.should_exit = True
             thread.join(timeout=6)
             assert not thread.is_alive()
+
+
+def test_dashboard_sort_modes_direction_toggle_and_persistence(
+    dashboard: tuple[str, Path, Path], browser: Browser
+) -> None:
+    url, source, library = dashboard
+
+    def task_body(task_key: str, *, last_episode: int | None = None) -> dict[str, object]:
+        dest = library / task_key
+        dest.mkdir(parents=True, exist_ok=True)
+        return {
+            "task_key": task_key,
+            "source_root": str(source),
+            "destination_root": str(dest),
+            "first_episode": 1,
+            "last_episode": last_episode,
+            "create_destination_if_missing": True,
+            "rules": [
+                {
+                    "rule_key": "mp4",
+                    "source_pattern": r"Show-(\d+)\.mp4$",
+                    "output_kind": "strm",
+                    "target_suffix": ".strm",
+                    "destination_template": "S01E%02d",
+                    "episode_offset": 0,
+                    "priority": 100,
+                }
+            ],
+            "path_mappings": [],
+            "confirmed": True,
+        }
+
+    def create_via_api(task_key: str) -> int:
+        response = httpx.post(f"{url}/api/tasks", json=task_body(task_key))
+        assert response.status_code == 201, response.text
+        return int(response.json()["id"])
+
+    first_id = create_via_api("葬送的芙莉莲-S01")
+    time.sleep(0.05)
+    second_id = create_via_api("JOJO的奇妙冒险-S02")
+    time.sleep(0.05)
+    third_id = create_via_api("阿尔法-S01")
+
+    # Start schedule on the oldest task so status-priority puts it first.
+    start_resp = httpx.post(
+        f"{url}/api/tasks/{first_id}/schedule/start", json={"interval_seconds": 300}
+    )
+    assert start_resp.status_code == 200
+
+    # Update the middle task so its updated_at is newest.
+    time.sleep(0.05)
+    upd_resp = httpx.put(
+        f"{url}/api/tasks/{second_id}",
+        json=task_body("JOJO的奇妙冒险-S02", last_episode=24),
+    )
+    assert upd_resp.status_code == 200, upd_resp.text
+
+    page = browser.new_page(viewport={"width": 1280, "height": 850})
+    try:
+        page.goto(url)
+        def card_names() -> list[str | None]:
+            return [
+                el.get_attribute("data-name")
+                for el in page.locator("#task-grid > [data-task-card]").all()
+            ]
+
+        def row_names() -> list[str | None]:
+            return [
+                el.get_attribute("data-name")
+                for el in page.locator("#task-table-wrap tbody > [data-task-row]").all()
+            ]
+
+        def choose_sort(value: str) -> None:
+            page.locator("#task-sort-trigger").click()
+            page.locator(f'[data-sort-option="{value}"]').click()
+
+        # Default: priority ON (running first) + updated desc (second_id before third_id)
+        assert page.locator("#task-sort-priority").get_attribute("aria-pressed") == "true"
+        assert card_names() == ["葬送的芙莉莲-S01", "JOJO的奇妙冒险-S02", "阿尔法-S01"]
+        assert row_names() == card_names()
+
+        # Priority ON + created desc: running stays first, paused tasks sort by created desc
+        choose_sort("created")
+        assert card_names() == ["葬送的芙莉莲-S01", "阿尔法-S01", "JOJO的奇妙冒险-S02"]
+        assert row_names() == card_names()
+        # Toggle created asc while priority stays ON: running first, then paused oldest->newest
+        page.locator("#task-sort-dir").click()
+        assert card_names() == ["葬送的芙莉莲-S01", "JOJO的奇妙冒险-S02", "阿尔法-S01"]
+
+        # Turn priority OFF: pure created asc, then toggle desc
+        page.locator("#task-sort-priority").click()
+        assert page.locator("#task-sort-priority").get_attribute("aria-pressed") == "false"
+        assert card_names() == ["葬送的芙莉莲-S01", "JOJO的奇妙冒险-S02", "阿尔法-S01"]
+        page.locator("#task-sort-dir").click()
+        assert card_names() == ["阿尔法-S01", "JOJO的奇妙冒险-S02", "葬送的芙莉莲-S01"]
+        assert row_names() == card_names()
+
+        # Pure updated desc (second_id was updated last), then toggle asc
+        choose_sort("updated")
+        assert card_names()[0] == "JOJO的奇妙冒险-S02"
+        page.locator("#task-sort-dir").click()
+        assert card_names()[-1] == "JOJO的奇妙冒险-S02"
+
+        # Pure name asc / desc and verify persistence across reload + sidebar sync
+        choose_sort("name")
+        asc_names = card_names()
+        page.locator("#task-sort-dir").click()
+        desc_names = card_names()
+        assert desc_names == list(reversed(asc_names))
+
+        page.reload()
+        assert page.locator("#task-sort-priority").get_attribute("aria-pressed") == "false"
+        assert page.locator("#task-sort-trigger").get_attribute("data-sort-value") == "name"
+        assert page.locator("#task-sort-dir").get_attribute("data-sort-dir") == "desc"
+        assert card_names() == desc_names
+
+        page.goto(f"{url}/tasks/{third_id}")
+        sidebar_names = [
+            el.get_attribute("data-name")
+            for el in page.locator(".sidebar-list > .sidebar-task").all()
+        ]
+        assert sidebar_names == desc_names
+
+        # Check narrow mobile width popover open/reset/outside-close & zero overflow
+        page.set_viewport_size({"width": 360, "height": 740})
+        page.goto(url)
+        expect(page.locator("#toolbar-controls")).not_to_be_visible()
+        expect(page.locator("#toolbar-toggle")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth") <= 360
+        page.locator("#toolbar-toggle").click()
+        expect(page.locator("#toolbar-controls")).to_be_visible()
+        expect(page.locator("#toolbar-reset")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth") <= 360
+        page.locator("#toolbar-reset").click()
+        expect(page.locator("#toolbar-reset")).not_to_be_visible()
+        assert page.locator("#task-sort-priority").get_attribute("aria-pressed") == "true"
+        assert page.locator("#task-sort-trigger").get_attribute("data-sort-value") == "updated"
+        assert page.locator("#task-sort-dir").get_attribute("data-sort-dir") == "desc"
+        page.keyboard.press("Escape")
+        expect(page.locator("#toolbar-controls")).not_to_be_visible()
+    finally:
+        page.close()

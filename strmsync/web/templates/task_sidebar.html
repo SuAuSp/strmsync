@@ -6,7 +6,9 @@
   {% for item in sidebar_tasks %}
   {% set is_scanning = item.latest_run and item.latest_run.status.value == 'running' %}
   {% set is_running = item.schedule and item.schedule.enabled %}
-  <a href="/tasks/{{ item.task.id }}" class="sidebar-task{% if item.task.id == current_task_id %} active{% endif %}"{% if item.task.id == current_task_id %} aria-current="page"{% endif %}>
+  {% set has_issue = item.latest_run and item.latest_run.status.value in ['failed', 'conflict'] %}
+  {% set status_rank = 0 if has_issue else (1 if is_scanning else (2 if is_running else 3)) %}
+  <a href="/tasks/{{ item.task.id }}" class="sidebar-task{% if item.task.id == current_task_id %} active{% endif %}"{% if item.task.id == current_task_id %} aria-current="page"{% endif %} data-task-id="{{ item.task.id }}" data-name="{{ item.task.config.task_key }}" data-created="{{ item.task.created_at|iso_utc }}" data-updated="{{ item.task.updated_at|iso_utc }}" data-scanned="{{ item.latest_run.started_at|iso_utc if item.latest_run else '' }}" data-status-rank="{{ status_rank }}">
     <span class="sidebar-dot {% if is_scanning %}dot-active{% elif is_running %}dot-running{% else %}dot-paused{% endif %}" aria-hidden="true"></span>
     <span class="sidebar-task-name" title="{{ item.task.config.task_key }}">{{ item.task.config.task_key }}</span>
     <span class="sidebar-task-meta">{{ item.managed_target_count }}</span>

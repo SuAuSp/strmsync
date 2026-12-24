@@ -20,26 +20,80 @@
 </section>
 <section class="dashboard-surface">
   <div class="dashboard-toolbar" id="dashboard-toolbar">
-    <div class="search-box">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      <input id="task-search" type="search" placeholder="搜索任务标识或目录路径…" aria-label="搜索任务">
-    </div>
-    <div class="toolbar-controls">
-      <div class="segmented" role="group" aria-label="按状态筛选">
-        <button type="button" class="active" data-filter="all">全部</button>
-        <button type="button" data-filter="running">运行中</button>
-        <button type="button" data-filter="paused">已暂停</button>
-        <button type="button" data-filter="issue">异常</button>
+    <div class="toolbar-primary">
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="task-search" type="search" placeholder="搜索任务标识或目录路径…" aria-label="搜索任务">
       </div>
-      <div class="segmented" role="group" aria-label="切换视图">
-        <button type="button" class="active" data-view-mode="cards" aria-pressed="true" title="卡片视图">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-          <span>卡片</span>
+      <button type="button" id="toolbar-toggle" class="toolbar-toggle" aria-expanded="false" aria-controls="toolbar-controls" aria-label="展开或收起视图与筛选选项">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+        <span>视图</span>
+        <svg class="toolbar-chevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+    </div>
+    <div class="toolbar-controls" id="toolbar-controls">
+      <div class="toolbar-group">
+        <span class="toolbar-group-label">状态</span>
+        <div class="segmented" role="group" aria-label="按状态筛选">
+          <button type="button" class="active" data-filter="all">全部</button>
+          <button type="button" data-filter="running">运行中</button>
+          <button type="button" data-filter="paused">已暂停</button>
+          <button type="button" data-filter="issue">异常</button>
+        </div>
+      </div>
+      <div class="toolbar-group toolbar-group-sort">
+        <span class="toolbar-group-label">排序</span>
+        <button type="button" id="task-sort-priority" class="sort-priority-toggle active" aria-pressed="true" title="开启后异常、扫描中与运行中的任务置顶，同状态再按右侧条件排序">
+          <span class="priority-dot" aria-hidden="true"></span>
+          <span class="priority-label">运行 / 异常置顶</span>
+          <span class="priority-switch" aria-hidden="true"></span>
         </button>
-        <button type="button" data-view-mode="table" aria-pressed="false" title="表格视图">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-          <span>表格</span>
-        </button>
+        <div class="sort-control" role="group" aria-label="排序方式">
+          <div class="sort-dropdown" id="task-sort-dropdown">
+            <button type="button" id="task-sort-trigger" class="sort-select-trigger" data-sort-value="updated" aria-haspopup="listbox" aria-expanded="false" aria-controls="task-sort-menu" aria-label="排序字段">
+              <span data-sort-label>最近更新</span>
+              <svg class="sort-chevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="sort-menu" id="task-sort-menu" role="listbox" aria-label="选择排序字段" hidden>
+              <button type="button" class="sort-option active" role="option" aria-selected="true" data-sort-option="updated">
+                <span>最近更新</span>
+                <svg class="sort-check" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              </button>
+              <button type="button" class="sort-option" role="option" aria-selected="false" data-sort-option="created">
+                <span>创建时间</span>
+                <svg class="sort-check" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              </button>
+              <button type="button" class="sort-option" role="option" aria-selected="false" data-sort-option="scanned">
+                <span>最近扫描</span>
+                <svg class="sort-check" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              </button>
+              <button type="button" class="sort-option" role="option" aria-selected="false" data-sort-option="name">
+                <span>任务名称</span>
+                <svg class="sort-check" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              </button>
+            </div>
+          </div>
+          <button type="button" id="task-sort-dir" class="sort-dir-button" data-sort-dir="desc" title="当前：倒序（点击切换正序）" aria-label="切换排序方向">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+            <span>倒序</span>
+          </button>
+        </div>
+      </div>
+      <div class="toolbar-group">
+        <span class="toolbar-group-label">布局</span>
+        <div class="segmented" role="group" aria-label="切换视图">
+          <button type="button" class="active" data-view-mode="cards" aria-pressed="true" title="卡片视图">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+            <span>卡片</span>
+          </button>
+          <button type="button" data-view-mode="table" aria-pressed="false" title="表格视图">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            <span>表格</span>
+          </button>
+        </div>
+      </div>
+      <div class="toolbar-popover-footer" id="toolbar-reset-wrap" hidden>
+        <button type="button" id="toolbar-reset" class="toolbar-reset-button">重置默认</button>
       </div>
     </div>
   </div>
@@ -50,8 +104,9 @@
       {% set is_scanning = item.latest_run and item.latest_run.status.value == 'running' %}
       {% set is_running = item.schedule and item.schedule.enabled %}
       {% set has_issue = item.latest_run and item.latest_run.status.value in ['failed', 'conflict'] %}
+      {% set status_rank = 0 if has_issue else (1 if is_scanning else (2 if is_running else 3)) %}
       {% set search_text = (item.task.config.task_key ~ ' ' ~ item.task.config.source_root ~ ' ' ~ item.task.config.destination_root)|lower %}
-      <article class="task-card" data-task-card data-card-href="/tasks/{{ item.task.id }}" data-search="{{ search_text }}" data-state="{{ 'running' if is_running else 'paused' }}" data-issue="{{ 'true' if has_issue else 'false' }}" data-scanning="{{ 'true' if is_scanning else 'false' }}">
+      <article class="task-card" data-task-card data-card-href="/tasks/{{ item.task.id }}" data-task-id="{{ item.task.id }}" data-name="{{ item.task.config.task_key }}" data-created="{{ item.task.created_at|iso_utc }}" data-updated="{{ item.task.updated_at|iso_utc }}" data-scanned="{{ item.latest_run.started_at|iso_utc if item.latest_run else '' }}" data-status-rank="{{ status_rank }}" data-search="{{ search_text }}" data-state="{{ 'running' if is_running else 'paused' }}" data-issue="{{ 'true' if has_issue else 'false' }}" data-scanning="{{ 'true' if is_scanning else 'false' }}">
         <div class="task-card-heading">
           <div class="task-card-title">
             <span class="sidebar-dot {% if is_scanning %}dot-active{% elif is_running %}dot-running{% else %}dot-paused{% endif %}" aria-hidden="true"></span>
@@ -109,8 +164,9 @@
         {% set is_scanning = item.latest_run and item.latest_run.status.value == 'running' %}
         {% set is_running = item.schedule and item.schedule.enabled %}
         {% set has_issue = item.latest_run and item.latest_run.status.value in ['failed', 'conflict'] %}
+        {% set status_rank = 0 if has_issue else (1 if is_scanning else (2 if is_running else 3)) %}
         {% set search_text = (item.task.config.task_key ~ ' ' ~ item.task.config.source_root ~ ' ' ~ item.task.config.destination_root)|lower %}
-        <tr data-task-row data-card-href="/tasks/{{ item.task.id }}" data-search="{{ search_text }}" data-state="{{ 'running' if is_running else 'paused' }}" data-issue="{{ 'true' if has_issue else 'false' }}">
+        <tr data-task-row data-card-href="/tasks/{{ item.task.id }}" data-task-id="{{ item.task.id }}" data-name="{{ item.task.config.task_key }}" data-created="{{ item.task.created_at|iso_utc }}" data-updated="{{ item.task.updated_at|iso_utc }}" data-scanned="{{ item.latest_run.started_at|iso_utc if item.latest_run else '' }}" data-status-rank="{{ status_rank }}" data-search="{{ search_text }}" data-state="{{ 'running' if is_running else 'paused' }}" data-issue="{{ 'true' if has_issue else 'false' }}">
           <td>
             <div class="table-task-cell">
               <span class="sidebar-dot {% if is_scanning %}dot-active{% elif is_running %}dot-running{% else %}dot-paused{% endif %}" aria-hidden="true"></span>
