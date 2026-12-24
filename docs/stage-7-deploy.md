@@ -2,16 +2,16 @@
 
 本文档针对 `/opt/docker/strmsync` 目录下的 Docker Compose 部署，通过 Nginx Proxy Manager（同 Docker 网络容器名反代）对外提供访问，并将 `/media/downloads` 只读挂载映射至 Emby 的 `/videos`。
 
+所有运行配置已合并进 `docker-compose.yml` 环境变量中，**无需额外维护 `settings.yaml`**（如偏好文件配置，仍可通过 `STRMSYNC_SETTINGS=/app/settings.yaml` 挂载启用）。
+
 ## 1. 服务器目录准备
 
-登录目标服务器后创建目录并拉取代码：
+登录目标服务器后创建目录并准备 `docker-compose.yml`（无需拉取整仓库，直接下载或复制 `docker-compose.example.yml` 即可）：
 
 ```bash
-git clone https://github.com/SuAuSp/strmsync.git /opt/docker/strmsync
+mkdir -p /opt/docker/strmsync/data /opt/docker/strmsync/backups
 cd /opt/docker/strmsync
-mkdir -p data backups
 cp docker-compose.example.yml docker-compose.yml
-cp settings.example.yaml settings.yaml
 ```
 
 查看 Nginx Proxy Manager 所在的 Docker 网络名，并写入 `.env`：
@@ -28,25 +28,14 @@ NPM_NETWORK=npm_default
 
 > 如需以非 root 用户运行，先检查 `stat -c '%u:%g' /media/library`，将对应 `PUID`/`PGID` 写入 `.env` 并取消 `docker-compose.yml` 中 `user:` 行的注释，同时执行 `chown -R <UID>:<GID> /opt/docker/strmsync/data`。
 
-## 2. 编写生产配置 `settings.yaml`
+## 2. 按实际路径修改 `docker-compose.yml`
 
-编辑 `/opt/docker/strmsync/settings.yaml`（路径按你的宿主机实际挂载目录调整）：
+重点确认 `environment` 与 `volumes` 中的路径一致：
 
-```yaml
-database_path: /app/data/strmsync.sqlite3
-
-allowed_source_roots:
-  - /media/downloads
-
-allowed_destination_roots:
-  - /media/library
-
-auth:
-  enabled: true
-  username: admin
-  session_ttl_seconds: 604800
-  cookie_secure: true   # 通过 NPM 走 HTTPS 时保持 true；仅 HTTP 访问时改为 false
-```
+- `STRMSYNC_SOURCE_ROOTS`：容器内的源视频根目录（多个路径用英文逗号分隔，需与 `volumes` 挂载目标一致）
+- `STRMSYNC_DESTINATION_ROOTS`：容器内的 Emby 目标根目录（需与 `volumes` 挂载目标一致）
+- `STRMSYNC_AUTH_ENABLED`：设为 `"true"` 启用登录认证
+- `STRMSYNC_AUTH_COOKIE_SECURE`：通过 NPM 走 HTTPS 时设为 `"true"`；仅 HTTP 访问时改为 `"false"`
 
 ## 3. 拉取镜像启动与获取首次临时密码
 
@@ -69,7 +58,7 @@ docker compose logs -f strmsync
 - **Forward Hostname / IP**: `strmsync`
 - **Forward Port**: `8000`
 - **Websockets Support**: 可选开启
-- **SSL**: 配置证书并开启 Force SSL（与 `cookie_secure: true` 对应）
+- **SSL**: 配置证书并开启 Force SSL（与 `STRMSYNC_AUTH_COOKIE_SECURE: "true"` 对应）
 - **Advanced（Custom Nginx Configuration）**：建议加入以下配置确保 SSE 实时状态长连接不被 60 秒超时切断：
 
 ```nginx
@@ -97,10 +86,10 @@ proxy_read_timeout 3600s;
   cd /opt/docker/strmsync
   docker compose pull && docker compose up -d
   ```
-- **忘记密码重置**：
+- **忘记密码重置**（自动复用容器内的环境变量，无需再传 `--settings`）：
   ```bash
   cd /opt/docker/strmsync
-  docker compose exec strmsync strmsync auth reset-password --settings /app/settings.yaml --random
+  docker compose exec strmsync strmsync auth reset-password --random
   ```
   重置后重启容器使新凭证立即加载：`docker compose restart strmsync`。
 - **SQLite 在线热备（可加入 crontab）**：

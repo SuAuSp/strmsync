@@ -1,7 +1,6 @@
 """FastAPI composition and HTTP routes."""
 
 import logging
-import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -24,7 +23,11 @@ from strmsync.application.exceptions import (
 )
 from strmsync.bootstrap import ApplicationRuntime, create_runtime
 from strmsync.domain.exceptions import ConfigurationError
-from strmsync.infrastructure.config import AppSettings, ConfigurationFileError, load_settings_file
+from strmsync.infrastructure.config import (
+    AppSettings,
+    ConfigurationFileError,
+    load_app_settings,
+)
 from strmsync.infrastructure.filesystem import DirectoryScope
 from strmsync.infrastructure.filesystem.exceptions import FileSystemAdapterError
 from strmsync.infrastructure.security import SESSION_COOKIE_NAME, SessionAuthManager
@@ -95,8 +98,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved = settings
         if resolved is None:
-            path = settings_path or Path(os.environ.get("STRMSYNC_SETTINGS", "settings.yaml"))
-            resolved = load_settings_file(path)
+            resolved = load_app_settings(settings_path)
         runtime = runtime_factory(resolved)
         app.state.runtime = runtime
         auth_manager: SessionAuthManager | None = None

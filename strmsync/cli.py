@@ -29,7 +29,7 @@ from strmsync.infrastructure.config import (
     AppSettings,
     ConfigurationFileError,
     LoadedTask,
-    load_settings_file,
+    load_app_settings,
     load_task_file,
 )
 from strmsync.infrastructure.database import (
@@ -110,7 +110,7 @@ def _parser() -> argparse.ArgumentParser:
     for command_name in ("preview", "run", "reconcile", "history"):
         command = sync_commands.add_parser(command_name)
         command.add_argument("task_key")
-        command.add_argument("--settings", type=Path, required=True)
+        command.add_argument("--settings", type=Path, default=None)
 
     auth = subparsers.add_parser("auth", help="manage optional dashboard authentication")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
@@ -126,7 +126,7 @@ def _parser() -> argparse.ArgumentParser:
         "reset-password",
         help="reset the database-managed admin password (interactive, --stdin, or --random)",
     )
-    reset_cmd.add_argument("--settings", type=Path, required=True)
+    reset_cmd.add_argument("--settings", type=Path, default=None)
     reset_cmd.add_argument("--username", type=str, default=None)
     reset_mode = reset_cmd.add_mutually_exclusive_group()
     reset_mode.add_argument("--random", action="store_true", help="generate a temporary password")
@@ -384,7 +384,7 @@ def _run_task_command(args: argparse.Namespace) -> int:
 
 
 def _run_sync_command(args: argparse.Namespace) -> int:
-    settings = load_settings_file(args.settings)
+    settings = load_app_settings(args.settings)
     runtime = create_runtime(settings)
     try:
         task = runtime.tasks.get_task_by_key(args.task_key)
@@ -438,7 +438,7 @@ def _run_auth_command(args: argparse.Namespace) -> int:
         print(hash_password(password))
         return 0
     if args.auth_command == "reset-password":
-        settings = load_settings_file(args.settings)
+        settings = load_app_settings(args.settings)
         runtime = create_runtime(settings)
         try:
             new_password: str | None = None

@@ -270,6 +270,42 @@ def _load_auth(data: Mapping[str, object]) -> AuthSettings | None:
     )
 
 
+def _parse_path_list_env(raw: str, name: str) -> tuple[Path, ...]:
+    parts = [item.strip() for item in raw.replace("\r", "\n").replace("\n", ",").split(",")]
+    paths = tuple(Path(item).expanduser() for item in parts if item)
+    if not paths:
+        raise ConfigurationFileError(f"{name} must contain at least one path")
+    return paths
+
+
+def load_settings_from_env() -> AppSettings:
+    """Load application settings purely from STRMSYNC_* environment variables."""
+    raw_sources = os.environ.get("STRMSYNC_SOURCE_ROOTS", "")
+    raw_destinations = os.environ.get("STRMSYNC_DESTINATION_ROOTS", "")
+    if not raw_sources.strip():
+        raise ConfigurationFileError(
+            "STRMSYNC_SOURCE_ROOTS must be set when not using settings.yaml"
+        )
+    if not raw_destinations.strip():
+        raise ConfigurationFileError(
+            "STRMSYNC_DESTINATION_ROOTS must be set when not using settings.yaml"
+        )
+    raw_db = os.environ.get("STRMSYNC_DATABASE_PATH", "").strip()
+    database_path = Path(raw_db).expanduser() if raw_db else Path("data/strmsync.sqlite3")
+    if not database_path.is_absolute():
+        database_path = database_path.resolve(strict=False)
+    return AppSettings(
+        database_path=database_path,
+        allowed_roots=AllowedRoots(
+            source_roots=_parse_path_list_env(raw_sources, "STRMSYNC_SOURCE_ROOTS"),
+            destination_roots=_parse_path_list_env(
+                raw_destinations, "STRMSYNC_DESTINATION_ROOTS"
+            ),
+        ),
+        auth=_load_auth({}),
+    )
+
+
 def load_settings_file(path: Path) -> AppSettings:
     """Load application-wide database and file-system security settings."""
     try:
@@ -277,14 +313,51 @@ def load_settings_file(path: Path) -> AppSettings:
     except (OSError, UnicodeError, yaml.YAMLError) as error:
         raise ConfigurationFileError(f"cannot read settings file {path}: {error}") from error
     data = _as_mapping(raw, label="settings file")
-    database_path = Path(_required_string(data, "database_path")).expanduser()
+    env_db = os.environ.get("STRMSYNC_DATABASE_PATH", "").strip()
+    if env_db:
+        database_path = Path(env_db).expanduser()
+    else:
+        database_path = Path(_required_string(data, "database_path")).expanduser()
     if not database_path.is_absolute():
         database_path = (path.parent / database_path).resolve(strict=False)
+
+    env_sources = os.environ.get("STRMSYNC_SOURCE_ROOTS")
+    env_destinations = os.environ.get("STRMSYNC_DESTINATION_ROOTS")
+    source_roots = (
+        _parse_path_list_env(env_sources, "STRMSYNC_SOURCE_ROOTS")
+        if env_sources is not None and env_sources.strip()
+        else _string_paths(data, "allowed_source_roots")
+    )
+    destination_roots = (
+        _parse_path_list_env(env_destinations, "STRMSYNC_DESTINATION_ROOTS")
+        if env_destinations is not None and env_destinations.strip()
+        else _string_paths(data, "allowed_destination_roots")
+    )
     return AppSettings(
         database_path=database_path,
         allowed_roots=AllowedRoots(
-            source_roots=_string_paths(data, "allowed_source_roots"),
-            destination_roots=_string_paths(data, "allowed_destination_roots"),
+            source_roots=source_roots,
+            destination_roots=destination_roots,
         ),
         auth=_load_auth(data),
+    )
+
+
+def load_app_settings(settings_path: Path | None = None) -> AppSettings:
+    """Resolve settings from an explicit YAML file, STRMSYNC_SETTINGS, or environment variables."""
+    if settings_path is not None:
+        return load_settings_file(settings_path)
+    env_settings_path = os.environ.get("STRMSYNC_SETTINGS", "").strip()
+    if env_settings_path:
+        return load_settings_file(Path(env_settings_path))
+    if os.environ.get("STRMSYNC_SOURCE_ROOTS", "").strip() or os.environ.get(
+        "STRMSYNC_DESTINATION_ROOTS", ""
+    ).strip():
+        return load_settings_from_env()
+    default_file = Path("settings.yaml")
+    if default_file.is_file():
+        return load_settings_file(default_file)
+    raise ConfigurationFileError(
+        "no configuration found: set STRMSYNC_SOURCE_ROOTS and STRMSYNC_DESTINATION_ROOTS, "
+        "or provide STRMSYNC_SETTINGS / settings.yaml"
     )

@@ -11,10 +11,20 @@ services:
     # user: "${PUID:-1000}:${PGID:-1000}"
     environment:
       TZ: Asia/Shanghai
-      STRMSYNC_SETTINGS: /app/settings.yaml
+      # 数据文件路径（默认 /app/data/strmsync.sqlite3，一般无需修改）
+      STRMSYNC_DATABASE_PATH: /app/data/strmsync.sqlite3
+      # 允许的源目录 / 目标目录白名单（多个目录用英文逗号分隔）
+      STRMSYNC_SOURCE_ROOTS: /media/downloads
+      STRMSYNC_DESTINATION_ROOTS: /media/library
+      # 内置单管理员认证（首次启动会在日志打印 admin 随机临时密码，登录后强制改密）
+      STRMSYNC_AUTH_ENABLED: "true"
+      STRMSYNC_AUTH_USERNAME: admin
+      STRMSYNC_AUTH_SESSION_TTL: "604800"
+      # 通过 Nginx Proxy Manager 走 HTTPS 反代时设为 true；仅 HTTP 访问时改为 false
+      STRMSYNC_AUTH_COOKIE_SECURE: "true"
+      # 如偏好使用 settings.yaml 配置文件，可改设 STRMSYNC_SETTINGS: /app/settings.yaml 并挂载该文件
     volumes:
       - ./data:/app/data
-      - ./settings.yaml:/app/settings.yaml:ro
       # 按宿主机实际路径修改冒号左侧（若源目录包含 rclone 挂载，建议保留 ro,rslave）
       - /media/downloads:/media/downloads:ro,rslave
       - /media/library:/media/library

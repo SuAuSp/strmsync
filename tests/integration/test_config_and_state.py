@@ -7,6 +7,7 @@ import pytest
 from strmsync.domain import ManagedTarget, OutputKind, PreviousState, SourceVersion
 from strmsync.infrastructure.config import (
     ConfigurationFileError,
+    load_app_settings,
     load_settings_file,
     load_task_file,
 )
@@ -113,3 +114,77 @@ def test_state_file_round_trip_is_lossless(tmp_path: Path) -> None:
 
 def test_missing_state_file_means_empty_state(tmp_path: Path) -> None:
     assert load_state_file(tmp_path / "missing.json") == PreviousState()
+
+
+def test_load_app_settings_from_environment_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src1 = tmp_path / "downloads1"
+    src2 = tmp_path / "downloads2"
+    dst = tmp_path / "library"
+    db = tmp_path / "data" / "app.sqlite3"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("STRMSYNC_SETTINGS", raising=False)
+    monkeypatch.setenv("STRMSYNC_DATABASE_PATH", str(db))
+    monkeypatch.setenv("STRMSYNC_SOURCE_ROOTS", f"{src1}, {src2}")
+    monkeypatch.setenv("STRMSYNC_DESTINATION_ROOTS", str(dst))
+    monkeypatch.setenv("STRMSYNC_AUTH_ENABLED", "true")
+    monkeypatch.setenv("STRMSYNC_AUTH_USERNAME", "rootadmin")
+    monkeypatch.setenv("STRMSYNC_AUTH_COOKIE_SECURE", "true")
+
+    settings = load_app_settings()
+
+    assert settings.database_path == db
+    assert settings.allowed_roots.source_roots == (src1, src2)
+    assert settings.allowed_roots.destination_roots == (dst,)
+    assert settings.auth is not None
+    assert settings.auth.username == "rootadmin"
+    assert settings.auth.cookie_secure is True
+
+
+def test_load_app_settings_requires_both_roots_or_settings_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for var in (
+        "STRMSYNC_SETTINGS",
+        "STRMSYNC_DATABASE_PATH",
+        "STRMSYNC_SOURCE_ROOTS",
+        "STRMSYNC_DESTINATION_ROOTS",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    with pytest.raises(ConfigurationFileError, match="no configuration found"):
+        load_app_settings()
+
+    monkeypatch.setenv("STRMSYNC_SOURCE_ROOTS", str(tmp_path / "downloads"))
+    with pytest.raises(ConfigurationFileError, match="STRMSYNC_DESTINATION_ROOTS"):
+        load_app_settings()
+
+
+def test_load_settings_file_allows_env_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source"
+    override_source = tmp_path / "override_source"
+    destination = tmp_path / "destination"
+    override_db = tmp_path / "override.sqlite3"
+    path = tmp_path / "settings.yaml"
+    path.write_text(
+        f"""\
+database_path: data/strmsync.sqlite3
+allowed_source_roots:
+  - {source}
+allowed_destination_roots:
+  - {destination}
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STRMSYNC_DATABASE_PATH", str(override_db))
+    monkeypatch.setenv("STRMSYNC_SOURCE_ROOTS", str(override_source))
+
+    settings = load_settings_file(path)
+
+    assert settings.database_path == override_db
+    assert settings.allowed_roots.source_roots == (override_source,)
+    assert settings.allowed_roots.destination_roots == (destination,)
