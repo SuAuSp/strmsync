@@ -45,14 +45,17 @@ from strmsync.infrastructure.ai import (
 from strmsync.infrastructure.filesystem import PathStatus
 
 DEFAULT_NAMING_PREFERENCES_TEMPLATE = (
-    "1. 剧集目录：已存在的剧优先复用原剧集目录；全新剧使用"
+    "1. 任务标识：优先使用「<TMDB中文名>-S{季:02d}」（例如 JOJO的奇妙冒险-S05），"
+    "保留中文与原大小写。\n"
+    "2. 剧集目录：已存在的剧优先复用原剧集目录；全新剧使用"
     "「<TMDB中文名> (<首播年份>) [tmdbid=<id>]」，"
     "季子目录使用两位补零格式 S01 / S02。\n"
-    "2. 单集目标模板：优先使用「S{季:02d}E%02d - {字幕形式}★{字幕组/压制组}」"
-    "（例如 S01E%02d - 简繁外挂★悠哈璃羽字幕社&VCB-Studio 或 S06E%02d - 简繁内封★桜都字幕组）。\n"
-    "3. 外挂字幕后缀：简体默认字幕用 .default.chs.ass，繁体字幕用 .cht.ass。\n"
-    "4. 忽略 SP / OVA / NCOP / NCED / Menu / Preview 等非正片文件。\n"
-    "5. 默认开启伴随元数据清理：.nfo, -thumb.jpg。"
+    "3. 单集目标模板：优先使用「S{季:02d}E%02d - {字幕形式}★{字幕组/压制组}」"
+    "（例如 S01E%02d - 简繁外挂★悠哈璃羽字幕社&VCB-Studio "
+    "或 S06E%02d - 简繁内封★桜都字幕组）。\n"
+    "4. 外挂字幕后缀：简体默认字幕用 .default.chs.ass，繁体字幕用 .cht.ass。\n"
+    "5. 忽略 SP / OVA / NCOP / NCED / Menu / Preview 等非正片文件。\n"
+    "6. 默认开启伴随元数据清理：.nfo, -thumb.jpg。"
 )
 
 _VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".m4v", ".ts", ".m2ts", ".webm"}
@@ -132,9 +135,10 @@ def _sample_source_files(snapshot: CurrentSnapshot, *, limit: int = 50) -> list[
     return selected
 
 
-def _slugify_task_key(raw: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw.strip()).strip("-_").lower()
-    return cleaned[:60] or "show-s01"
+def _sanitize_task_key(raw: str) -> str:
+    cleaned = re.sub(r"[^\w\-]+", "-", raw.strip(), flags=re.UNICODE)
+    cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-_")
+    return cleaned[:60].rstrip("-_") or "show-s01"
 
 
 def _unique_task_key(candidate: str, existing_keys: set[str]) -> str:
@@ -279,7 +283,7 @@ class AIAssistService:
                 "content": (
                     "你是 Emby/StrmSync 媒体库命名顾问。请根据用户的历史任务配置，"
                     "总结出简洁、可直接复用的中文命名偏好清单（5~8 条编号条目），"
-                    "覆盖：剧集与季目录格式、单集模板命名风格、"
+                    "覆盖：任务标识、剧集与季目录格式、单集模板命名风格、"
                     "外挂字幕后缀习惯、常见路径映射、是否忽略 SP/OVA、伴随元数据清理后缀等。"
                     "只输出简洁的编号条目，不要多余开场白。"
                 ),
@@ -375,6 +379,7 @@ class AIAssistService:
             fallback_destination=recommended_dest,
             existing_match=existing_match,
             explicit_destination=destination_root,
+            tmdb_detail=tmdb_detail,
         )
 
         # Step 3: Automatic 1-turn self-repair if planner/validation detects issues.
@@ -405,6 +410,7 @@ class AIAssistService:
                         fallback_destination=recommended_dest,
                         existing_match=existing_match,
                         explicit_destination=destination_root,
+                        tmdb_detail=tmdb_detail,
                     )
                 )
                 if len(repaired_issues) <= len(issues):
@@ -596,7 +602,8 @@ class AIAssistService:
             "不能包含 .strm 或路径分隔符。\n"
             "7. 只输出合法 JSON 对象，字段结构：\n"
             "{\n"
-            '  "task_key": "简短任务标识（字母数字短横线）",\n'
+            '  "task_key": "任务标识，优先用「<TMDB中文名>-S{季:02d}」'
+            '（如 JOJO的奇妙冒险-S05），保留中文与原大小写",\n'
             '  "destination_root": "完整目标季目录路径",\n'
             '  "season_number": 1,\n'
             '  "first_episode": 1,\n'
@@ -657,16 +664,23 @@ class AIAssistService:
         fallback_destination: Path | None,
         existing_match: ExistingShowMatch | None,
         explicit_destination: Path | None,
+        tmdb_detail: TMDBShowDetail | None = None,
     ) -> tuple[VersionedTaskDraft, str, list[str], PlanSummary | None]:
         issues: list[str] = []
         reasoning = str(raw_json.get("reasoning") or "").strip()
 
-        raw_key = str(raw_json.get("task_key") or "").strip()
-        task_key = _unique_task_key(_slugify_task_key(raw_key or source_root.name), existing_keys)
-
         season_number = _parse_int_field(raw_json.get("season_number"), 1)
         if season_number is None or season_number < 0:
             season_number = 1
+
+        raw_key = str(raw_json.get("task_key") or "").strip()
+        if not raw_key:
+            raw_key = (
+                f"{tmdb_detail.name}-S{season_number:02d}"
+                if tmdb_detail is not None and tmdb_detail.name
+                else source_root.name
+            )
+        task_key = _unique_task_key(_sanitize_task_key(raw_key), existing_keys)
 
         dest_str = str(raw_json.get("destination_root") or "").strip()
         if explicit_destination is not None:

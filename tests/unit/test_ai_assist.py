@@ -242,7 +242,7 @@ def test_ai_assist_reuses_existing_show_dir_and_self_repairs_broken_regex(
             {"search_queries": ["JOJO的奇妙冒险"], "year": 2012, "season_hint": 6},
             # 2) Initial broken draft (invalid regex '(' and wrong brand-new destination)
             {
-                "task_key": "jojo-s06",
+                "task_key": "JOJO的奇妙冒险-S06",
                 "destination_root": str(library / "JOJO的奇妙冒险 (2012) [tmdbid=45790]" / "S06"),
                 "season_number": 6,
                 "first_episode": 1,
@@ -266,7 +266,7 @@ def test_ai_assist_reuses_existing_show_dir_and_self_repairs_broken_regex(
             },
             # 3) Repaired draft
             {
-                "task_key": "jojo-s06",
+                "task_key": "JOJO的奇妙冒险-S06",
                 "destination_root": str(existing_show / "S06"),
                 "season_number": 6,
                 "first_episode": 1,
@@ -307,9 +307,63 @@ def test_ai_assist_reuses_existing_show_dir_and_self_repairs_broken_regex(
 
     assert suggestion.reused_existing_directory == str(existing_show)
     assert suggestion.reused_match_reason == "tmdbid_nfo"
+    assert suggestion.draft.task_key == "JOJO的奇妙冒险-S06"
     assert suggestion.draft.destination_root == str(existing_show / "S06")
     assert suggestion.draft.companion_cleanup_suffixes == (".nfo", "-thumb.jpg")
     assert suggestion.plan_summary is not None
     assert suggestion.plan_summary.create_count == 1
     assert suggestion.validation_warnings == ()
     assert len(llm.calls) == 3  # extract + initial + repair
+
+
+def test_sanitize_task_key_preserves_chinese_and_falls_back_to_tmdb_name(
+    tmp_path: Path,
+) -> None:
+    downloads = tmp_path / "downloads"
+    show_src = downloads / "JOJO Stone Ocean"
+    library = tmp_path / "library"
+    show_src.mkdir(parents=True)
+    library.mkdir()
+    (show_src / "[Sakurato] JOJO [01].mp4").write_bytes(b"mp4")
+
+    policy = PathPolicy(AllowedRoots((downloads,), (library,)))
+    store = FakeStore()
+    llm = _FakeLLM(
+        [
+            {"search_queries": ["JOJO的奇妙冒险"], "year": 2012, "season_hint": 5},
+            {
+                "task_key": "",
+                "destination_root": str(library / "JOJO的奇妙冒险 (2012) [tmdbid=45790]" / "S05"),
+                "season_number": 5,
+                "first_episode": 1,
+                "create_destination_if_missing": True,
+                "companion_cleanup_suffixes": [".nfo", "-thumb.jpg"],
+                "versions": [
+                    {
+                        "destination_template": "S05E%02d - 简繁内封★桜都字幕组",
+                        "priority": 100,
+                        "rules": [
+                            {
+                                "source_pattern": r"\[Sakurato\] JOJO \[(\d+)\]\.mp4$",
+                                "output_kind": "strm",
+                                "target_suffix": ".strm",
+                                "episode_offset": 0,
+                            }
+                        ],
+                    }
+                ],
+                "reasoning": "TMDB 第 5 季",
+            },
+        ]
+    )
+    service = AIAssistService(
+        FakeUnitOfWorkFactory(store),
+        DirectoryService(policy),
+        FileSystemScanner(policy),
+        (library,),
+        llm=llm,
+        tmdb=_FakeTMDB(),
+    )
+
+    suggestion = service.suggest_task_draft(show_src)
+    assert suggestion.draft.task_key == "JOJO的奇妙冒险-S05"

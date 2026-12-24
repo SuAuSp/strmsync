@@ -7,7 +7,7 @@
 <form id="task-form" data-initial-step="{% if preparation %}4{% else %}1{% endif %}" method="post" data-preview-url="{% if task_id %}/tasks/{{ task_id }}/prepare{% else %}/tasks/prepare{% endif %}" action="{% if preparation and preparation.valid %}{% if task_id %}/tasks/{{ task_id }}/update{% else %}/tasks/create{% endif %}{% else %}{% if task_id %}/tasks/{{ task_id }}/prepare{% else %}/tasks/prepare{% endif %}{% endif %}">
   {% if task_id %}<input type="hidden" name="editing_task_id" value="{{ task_id }}">{% endif %}
   <section class="panel form-section" data-step-panel="1"><h2 tabindex="-1">1. 基础信息与目录</h2>{% if roots_locked %}<p class="info-banner">该任务已存在同步记录，源目录与目标目录已锁定不可修改；如需变更根目录，请新建任务。</p>{% endif %}<div class="form-grid">
-    <label>任务标识<input name="task_key" required value="{{ draft.task_key }}" {% if task_id %}readonly{% endif %} placeholder="例如 show-s01"></label>
+    <label>任务标识<input name="task_key" required value="{{ draft.task_key }}" {% if task_id %}readonly{% endif %} placeholder="例如 JOJO的奇妙冒险-S05"></label>
     <label>首集<input name="first_episode" type="number" min="0" required value="{{ draft.first_episode }}"></label>
     <label class="wide">源视频目录<span class="path-control"><input id="source-root" name="source_root" required readonly value="{{ draft.source_root }}" placeholder="请通过目录选择器选择"><button type="button" data-directory-picker="source" data-target="source-root" {% if roots_locked %}disabled{% endif %}>选择目录</button></span><small>源目录只能通过服务器目录选择器填写。</small></label>
     {% if ai_enabled %}
