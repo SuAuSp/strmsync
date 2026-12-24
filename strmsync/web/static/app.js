@@ -677,12 +677,37 @@
 
   const aiAssistBox = document.querySelector("#ai-assist-box");
   if (aiAssistBox && taskForm) {
+    const aiDialog = document.querySelector("#ai-assist-dialog");
+    const aiDialogOpenBtn = document.querySelector("#ai-dialog-open");
+    const aiApplyDoneBtn = document.querySelector("#ai-apply-done");
+    const aiSourcePreview = document.querySelector("#ai-source-preview");
     const aiFillBtn = document.querySelector("#ai-fill-btn");
     const aiHintInput = document.querySelector("#ai-user-hint");
     const aiStatus = document.querySelector("#ai-assist-status");
     const aiResult = document.querySelector("#ai-assist-result");
     const sourceInput = document.querySelector("#source-root");
     const destInput = document.querySelector("#destination-root");
+
+    function syncAISourcePreview() {
+      if (aiSourcePreview && sourceInput) {
+        aiSourcePreview.value = sourceInput.value || "";
+      }
+    }
+    sourceInput?.addEventListener("change", syncAISourcePreview);
+    sourceInput?.addEventListener("input", syncAISourcePreview);
+
+    if (aiDialog && aiDialogOpenBtn) {
+      aiDialogOpenBtn.addEventListener("click", () => {
+        syncAISourcePreview();
+        aiDialog.showModal();
+      });
+      aiDialog.querySelectorAll("[data-ai-dialog-close]").forEach((btn) => {
+        btn.addEventListener("click", () => aiDialog.close());
+      });
+      aiDialog.addEventListener("click", (event) => {
+        if (event.target === aiDialog) aiDialog.close();
+      });
+    }
 
     function setAIStatus(text, tone = "") {
       if (!aiStatus) return;
@@ -864,14 +889,15 @@
           return;
         }
         applyAIDraftToForm(data.draft);
-        setAIStatus("已回填第 1~3 步配置，请核对后点击「下一步」查看 dry-run 预览。", "existing");
+        setAIStatus("已回填第 1~3 步配置，关闭弹窗即可核对或直接预览。", "existing");
+        if (aiApplyDoneBtn) aiApplyDoneBtn.hidden = false;
         renderAIResult(data);
       } catch {
         setAIStatus("网络错误或请求超时，请稍后重试。", "invalid");
       } finally {
         if (aiFillBtn) {
           aiFillBtn.disabled = false;
-          aiFillBtn.textContent = "✨ AI 智能填充";
+          aiFillBtn.textContent = "生成并回填";
         }
       }
     }

@@ -107,6 +107,8 @@ async def test_ai_endpoints_preferences_and_form_rendering(
 
     form_html = await client.get("/tasks/new")
     assert form_html.status_code == 200
+    assert 'id="ai-dialog-open"' in form_html.text
+    assert 'id="ai-assist-dialog"' in form_html.text
     assert 'id="ai-assist-box"' in form_html.text
     assert 'id="ai-preferences-dialog"' in form_html.text
 

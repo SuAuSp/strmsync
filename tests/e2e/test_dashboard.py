@@ -367,6 +367,13 @@ def test_dashboard_sort_modes_direction_toggle_and_persistence(
         page.locator("#toolbar-toggle").click()
         expect(page.locator("#toolbar-controls")).to_be_visible()
         expect(page.locator("#toolbar-reset")).to_be_visible()
+        toggle_box = page.locator("#toolbar-toggle").bounding_box()
+        popover_box = page.locator("#toolbar-controls").bounding_box()
+        assert toggle_box is not None and popover_box is not None
+        toggle_right = toggle_box["x"] + toggle_box["width"]
+        popover_right = popover_box["x"] + popover_box["width"]
+        assert abs(popover_right - toggle_right) <= 1.5
+        assert 0 <= popover_box["y"] - (toggle_box["y"] + toggle_box["height"]) <= 8
         assert page.evaluate("document.documentElement.scrollWidth") <= 360
         page.locator("#toolbar-reset").click()
         expect(page.locator("#toolbar-reset")).not_to_be_visible()
