@@ -31,3 +31,7 @@ class SyncExecutionError(ApplicationError):
 
 class PasswordChangeError(ApplicationError):
     pass
+
+
+class AIAssistError(ApplicationError):
+    pass

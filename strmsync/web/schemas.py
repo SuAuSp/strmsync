@@ -203,3 +203,87 @@ class PreviewResponse(ApiModel):
 class ErrorResponse(ApiModel):
     code: str
     message: str
+
+
+class AIStatusResponse(ApiModel):
+    ai_enabled: bool
+    tmdb_enabled: bool
+    model: str | None = None
+    preferences: str = ""
+    default_preferences_template: str = ""
+
+
+class AIPreferencesRequest(ApiModel):
+    naming_preferences: str = ""
+
+
+class AIPreferencesResponse(ApiModel):
+    naming_preferences: str
+
+
+class AISuggestTaskRequest(ApiModel):
+    source_root: str = Field(min_length=1)
+    destination_root: str | None = None
+    user_hint: str = ""
+    tmdb_id: int | None = None
+
+
+class AIRuleDraftResponse(ApiModel):
+    source_pattern: str
+    output_kind: OutputKind
+    target_suffix: str
+    episode_offset: int = 0
+
+
+class AIVersionDraftResponse(ApiModel):
+    destination_template: str
+    priority: int
+    rules: list[AIRuleDraftResponse]
+
+
+class AIDraftResponse(ApiModel):
+    task_key: str
+    source_root: str
+    destination_root: str
+    first_episode: int
+    last_episode: int | None
+    create_destination_if_missing: bool
+    overwrite_existing: bool
+    companion_cleanup_suffixes: list[str]
+    path_mappings: list[PathMappingRequest]
+    versions: list[AIVersionDraftResponse]
+
+
+class TMDBSeasonResponse(ApiModel):
+    season_number: int
+    name: str
+    episode_count: int
+    air_date: str
+
+
+class TMDBShowSummaryResponse(ApiModel):
+    id: int
+    name: str
+    original_name: str
+    first_air_date: str
+    year: str
+
+
+class TMDBShowDetailResponse(ApiModel):
+    id: int
+    name: str
+    original_name: str
+    first_air_date: str
+    year: str
+    seasons: list[TMDBSeasonResponse]
+
+
+class AISuggestTaskResponse(ApiModel):
+    draft: AIDraftResponse
+    reasoning: str
+    plan_summary: PlanSummaryResponse | None = None
+    validation_warnings: list[str] = Field(default_factory=list)
+    tmdb_selected: TMDBShowDetailResponse | None = None
+    tmdb_candidates: list[TMDBShowSummaryResponse] = Field(default_factory=list)
+    reused_existing_directory: str | None = None
+    reused_match_reason: str | None = None

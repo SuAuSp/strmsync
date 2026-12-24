@@ -243,7 +243,7 @@
     }, true);
     taskForm.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || step >= 4) return;
-      if (event.target?.closest(".rule-tester")) return;
+      if (event.target?.closest(".rule-tester") || event.target?.closest(".ai-assist-box")) return;
       const tag = event.target?.tagName;
       if (tag === "INPUT" || tag === "SELECT") {
         event.preventDefault();
@@ -560,11 +560,11 @@
   }
 
   const mappings = document.querySelector("#mappings");
+  const renumberMappings = () => mappings?.querySelectorAll(".mapping-row").forEach((row, index) => {
+    row.querySelector("input[name^='mapping_source']").name = `mapping_source_${index}`;
+    row.querySelector("input[name^='mapping_media']").name = `mapping_media_${index}`;
+  });
   if (mappings) {
-    const renumberMappings = () => mappings.querySelectorAll(".mapping-row").forEach((row, index) => {
-      row.querySelector("input[name^='mapping_source']").name = `mapping_source_${index}`;
-      row.querySelector("input[name^='mapping_media']").name = `mapping_media_${index}`;
-    });
     document.querySelector("[data-add-mapping]").addEventListener("click", () => {
       mappings.insertAdjacentHTML("beforeend", `<div class="mapping-row"><label>服务器源前缀<input name="mapping_source"></label><label>媒体服务器前缀<input name="mapping_media"></label><button type="button" data-remove-mapping>删除</button></div>`);
       renumberMappings();
@@ -575,6 +575,281 @@
     });
     taskForm.addEventListener("submit", renumberMappings);
     renumberMappings();
+  }
+
+  const aiAssistBox = document.querySelector("#ai-assist-box");
+  if (aiAssistBox && taskForm) {
+    const aiFillBtn = document.querySelector("#ai-fill-btn");
+    const aiHintInput = document.querySelector("#ai-user-hint");
+    const aiStatus = document.querySelector("#ai-assist-status");
+    const aiResult = document.querySelector("#ai-assist-result");
+    const sourceInput = document.querySelector("#source-root");
+    const destInput = document.querySelector("#destination-root");
+
+    function setAIStatus(text, tone = "") {
+      if (!aiStatus) return;
+      aiStatus.hidden = !text;
+      aiStatus.textContent = text;
+      if (tone) aiStatus.dataset.tone = tone;
+      else delete aiStatus.dataset.tone;
+    }
+
+    function applyAIDraftToForm(draft) {
+      const taskKeyInput = taskForm.elements.namedItem("task_key");
+      if (taskKeyInput && !taskKeyInput.readOnly && draft.task_key) {
+        taskKeyInput.value = draft.task_key;
+      }
+      const firstEp = taskForm.elements.namedItem("first_episode");
+      if (firstEp && draft.first_episode !== undefined) {
+        firstEp.value = String(draft.first_episode);
+      }
+      const lastEp = taskForm.elements.namedItem("last_episode");
+      if (lastEp) {
+        lastEp.value = draft.last_episode !== null && draft.last_episode !== undefined
+          ? String(draft.last_episode)
+          : "";
+      }
+      if (destInput && !destInput.readOnly && draft.destination_root) {
+        destInput.value = draft.destination_root;
+        destInput.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      const createDestBox = taskForm.elements.namedItem("create_destination_if_missing");
+      if (createDestBox) createDestBox.checked = Boolean(draft.create_destination_if_missing);
+      const overwriteBox = taskForm.elements.namedItem("overwrite_existing");
+      if (overwriteBox) overwriteBox.checked = Boolean(draft.overwrite_existing);
+
+      const cleanupToggle = document.querySelector("#cleanup-companions-toggle");
+      const companionInput = document.querySelector("#companion-suffixes-input");
+      if (cleanupToggle && companionInput) {
+        const hasCompanions = Array.isArray(draft.companion_cleanup_suffixes) &&
+          draft.companion_cleanup_suffixes.length > 0;
+        cleanupToggle.checked = hasCompanions;
+        if (hasCompanions) {
+          companionInput.value = draft.companion_cleanup_suffixes.join(", ");
+        }
+        cleanupToggle.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+
+      if (versions && Array.isArray(draft.versions) && draft.versions.length) {
+        versions.replaceChildren();
+        draft.versions.forEach((v) => {
+          versions.insertAdjacentHTML("beforeend", versionMarkup());
+          const group = versions.lastElementChild;
+          const templateEl = group.querySelector('[data-field="version_template"]');
+          const priorityEl = group.querySelector('[data-field="version_priority"]');
+          if (templateEl) templateEl.value = v.destination_template || "S01E%02d";
+          if (priorityEl) priorityEl.value = String(v.priority ?? 100);
+          const rulesContainer = group.querySelector("[data-rules]");
+          rulesContainer.replaceChildren();
+          (v.rules || []).forEach((r) => {
+            rulesContainer.insertAdjacentHTML("beforeend", ruleMarkup());
+            const ruleEl = rulesContainer.lastElementChild;
+            ruleEl.querySelector('[data-field="rule_pattern"]').value = r.source_pattern || "";
+            ruleEl.querySelector('[data-field="rule_output"]').value = r.output_kind || "strm";
+            ruleEl.querySelector('[data-field="rule_suffix"]').value = r.target_suffix || ".strm";
+            ruleEl.querySelector('[data-field="rule_offset"]').value = String(r.episode_offset ?? 0);
+          });
+        });
+        renumber();
+      }
+
+      if (mappings && Array.isArray(draft.path_mappings)) {
+        mappings.replaceChildren();
+        draft.path_mappings.forEach((m) => {
+          mappings.insertAdjacentHTML(
+            "beforeend",
+            `<div class="mapping-row"><label>服务器源前缀<input name="mapping_source"></label><label>媒体服务器前缀<input name="mapping_media"></label><button type="button" data-remove-mapping>删除</button></div>`,
+          );
+          const row = mappings.lastElementChild;
+          row.querySelector("input[name='mapping_source']").value = m.source_prefix || "";
+          row.querySelector("input[name='mapping_media']").value = m.media_prefix || "";
+        });
+        renumberMappings();
+      }
+      taskForm.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    function renderAIResult(data) {
+      if (!aiResult) return;
+      aiResult.replaceChildren();
+      aiResult.hidden = false;
+
+      if (data.tmdb_selected) {
+        const tmdbRow = document.createElement("div");
+        tmdbRow.className = "ai-result-meta";
+        const badge = document.createElement("span");
+        badge.className = "action-tag";
+        badge.textContent = `TMDB #${data.tmdb_selected.id}`;
+        const title = document.createElement("strong");
+        title.textContent = `${data.tmdb_selected.name}${data.tmdb_selected.year ? ` (${data.tmdb_selected.year})` : ""}`;
+        tmdbRow.append(badge, title);
+        if (data.reused_existing_directory) {
+          const reused = document.createElement("span");
+          reused.className = "state running";
+          reused.textContent = "已复用已有剧集目录";
+          reused.title = data.reused_existing_directory;
+          tmdbRow.append(reused);
+        }
+        aiResult.append(tmdbRow);
+      }
+
+      if (data.reasoning) {
+        const reason = document.createElement("p");
+        reason.className = "ai-result-reason";
+        reason.textContent = data.reasoning;
+        aiResult.append(reason);
+      }
+
+      if (data.plan_summary) {
+        const summary = document.createElement("p");
+        summary.className = "muted ai-result-stats";
+        summary.textContent = `试算匹配：预计处理 ${data.plan_summary.create_count} 个目标 · 忽略 ${data.plan_summary.ignored_count} 条` +
+          (data.plan_summary.conflict_count ? ` · 冲突 ${data.plan_summary.conflict_count} 条` : "");
+        aiResult.append(summary);
+      }
+
+      if (Array.isArray(data.validation_warnings) && data.validation_warnings.length) {
+        const warn = document.createElement("p");
+        warn.className = "ai-result-warn";
+        warn.textContent = `提示：${data.validation_warnings.join("；")}`;
+        aiResult.append(warn);
+      }
+
+      if (Array.isArray(data.tmdb_candidates) && data.tmdb_candidates.length > 1) {
+        const switchRow = document.createElement("div");
+        switchRow.className = "ai-tmdb-candidates";
+        const label = document.createElement("span");
+        label.className = "muted";
+        label.textContent = "切换 TMDB 候选：";
+        switchRow.append(label);
+        data.tmdb_candidates.forEach((cand) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "chip-button";
+          if (data.tmdb_selected && cand.id === data.tmdb_selected.id) {
+            btn.classList.add("active");
+            btn.disabled = true;
+          }
+          btn.textContent = `${cand.name}${cand.year ? ` (${cand.year})` : ""}`;
+          btn.addEventListener("click", () => runAIFill(cand.id));
+          switchRow.append(btn);
+        });
+        aiResult.append(switchRow);
+      }
+    }
+
+    async function runAIFill(explicitTmdbId = null) {
+      const sourcePath = (sourceInput?.value || "").trim();
+      if (!sourcePath) {
+        setAIStatus("请先通过上方「选择目录」选定源视频目录。", "invalid");
+        return;
+      }
+      if (aiFillBtn) {
+        aiFillBtn.disabled = true;
+        aiFillBtn.textContent = "分析中…";
+      }
+      setAIStatus("正在扫描文件名、查询 TMDB 并结合你的命名习惯生成配置…");
+      try {
+        const body = {
+          source_root: sourcePath,
+          user_hint: (aiHintInput?.value || "").trim(),
+        };
+        if (explicitTmdbId !== null) body.tmdb_id = explicitTmdbId;
+        const response = await fetch("/api/ai/suggest-task", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          setAIStatus(data.message || "AI 填充失败，请检查模型配置或稍后重试。", "invalid");
+          return;
+        }
+        applyAIDraftToForm(data.draft);
+        setAIStatus("已回填第 1~3 步配置，请核对后点击「下一步」查看 dry-run 预览。", "existing");
+        renderAIResult(data);
+      } catch {
+        setAIStatus("网络错误或请求超时，请稍后重试。", "invalid");
+      } finally {
+        if (aiFillBtn) {
+          aiFillBtn.disabled = false;
+          aiFillBtn.textContent = "✨ AI 智能填充";
+        }
+      }
+    }
+
+    aiFillBtn?.addEventListener("click", () => runAIFill(null));
+    aiHintInput?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        runAIFill(null);
+      }
+    });
+
+    const prefsDialog = document.querySelector("#ai-preferences-dialog");
+    const prefsOpenBtn = document.querySelector("#ai-prefs-open");
+    const prefsTextarea = document.querySelector("#ai-prefs-textarea");
+    const prefsTemplateBtn = document.querySelector("#ai-prefs-template");
+    const prefsSummarizeBtn = document.querySelector("#ai-prefs-summarize");
+    const prefsSaveBtn = document.querySelector("#ai-prefs-save");
+    const prefsStatus = document.querySelector("#ai-prefs-status");
+
+    if (prefsDialog && prefsOpenBtn) {
+      prefsOpenBtn.addEventListener("click", () => {
+        if (prefsStatus) prefsStatus.textContent = "";
+        prefsDialog.showModal();
+      });
+      prefsDialog.querySelectorAll("[data-ai-prefs-close]").forEach((btn) => {
+        btn.addEventListener("click", () => prefsDialog.close());
+      });
+      prefsDialog.addEventListener("click", (event) => {
+        if (event.target === prefsDialog) prefsDialog.close();
+      });
+      prefsTemplateBtn?.addEventListener("click", () => {
+        if (prefsTextarea) prefsTextarea.value = prefsTemplateBtn.dataset.template || "";
+        if (prefsStatus) prefsStatus.textContent = "已填入推荐模板，按需修改后点击保存。";
+      });
+      prefsSummarizeBtn?.addEventListener("click", async () => {
+        prefsSummarizeBtn.disabled = true;
+        if (prefsStatus) prefsStatus.textContent = "正在分析历史任务…";
+        try {
+          const resp = await fetch("/api/ai/summarize-preferences", { method: "POST" });
+          const data = await resp.json();
+          if (!resp.ok) {
+            if (prefsStatus) prefsStatus.textContent = data.message || "总结失败。";
+          } else {
+            if (prefsTextarea) prefsTextarea.value = data.naming_preferences || "";
+            if (prefsStatus) prefsStatus.textContent = "已根据现有任务生成偏好草稿，请确认后保存。";
+          }
+        } catch {
+          if (prefsStatus) prefsStatus.textContent = "请求失败，请稍后重试。";
+        } finally {
+          prefsSummarizeBtn.disabled = false;
+        }
+      });
+      prefsSaveBtn?.addEventListener("click", async () => {
+        prefsSaveBtn.disabled = true;
+        if (prefsStatus) prefsStatus.textContent = "保存中…";
+        try {
+          const resp = await fetch("/api/ai/preferences", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ naming_preferences: prefsTextarea?.value || "" }),
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            if (prefsStatus) prefsStatus.textContent = data.message || "保存失败。";
+          } else {
+            if (prefsStatus) prefsStatus.textContent = "已保存。";
+            setTimeout(() => prefsDialog.close(), 350);
+          }
+        } catch {
+          if (prefsStatus) prefsStatus.textContent = "保存失败，请稍后重试。";
+        } finally {
+          prefsSaveBtn.disabled = false;
+        }
+      });
+    }
   }
 
   const dialog = document.querySelector("#directory-dialog");

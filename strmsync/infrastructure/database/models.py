@@ -229,3 +229,14 @@ class AdminAccountRow(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now
     )
+
+
+class AIPreferencesRow(Base):
+    __tablename__ = "ai_preferences"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_ai_preferences_singleton"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    naming_preferences: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )

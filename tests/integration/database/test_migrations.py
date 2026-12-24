@@ -21,6 +21,7 @@ def test_migrations_upgrade_downgrade_and_upgrade_again(tmp_path: Path) -> None:
     assert "sync_runs" in inspect(engine).get_table_names()
     assert "task_schedules" in inspect(engine).get_table_names()
     assert "admin_accounts" in inspect(engine).get_table_names()
+    assert "ai_preferences" in inspect(engine).get_table_names()
     rule_columns = {column["name"] for column in inspect(engine).get_columns("naming_rules")}
     assert "version_key" in rule_columns
     target_columns = {column["name"] for column in inspect(engine).get_columns("managed_targets")}

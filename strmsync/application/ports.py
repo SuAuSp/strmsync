@@ -7,6 +7,7 @@ from typing import Protocol, Self
 
 from strmsync.application.models import (
     AdminAccount,
+    AIPreferences,
     ScheduleState,
     StoredSyncRun,
     StoredTask,
@@ -102,6 +103,12 @@ class AdminAccountRepositoryPort(Protocol):
     ) -> AdminAccount: ...
 
 
+class AIPreferencesRepositoryPort(Protocol):
+    def get(self) -> AIPreferences | None: ...
+
+    def save(self, naming_preferences: str) -> AIPreferences: ...
+
+
 class ScannerPort(Protocol):
     def scan(self, source_dir: Path) -> CurrentSnapshot: ...
 
@@ -145,6 +152,9 @@ class UnitOfWork(Protocol):
 
     @property
     def admin_accounts(self) -> AdminAccountRepositoryPort: ...
+
+    @property
+    def ai_preferences(self) -> AIPreferencesRepositoryPort: ...
 
     def __enter__(self) -> Self: ...
 

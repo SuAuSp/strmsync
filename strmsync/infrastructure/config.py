@@ -39,10 +39,27 @@ class AuthSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class AISettings:
+    base_url: str
+    api_key: str
+    model: str
+    timeout_seconds: float = 60.0
+
+
+@dataclass(frozen=True, slots=True)
+class TMDBSettings:
+    api_key: str
+    api_base: str = "https://api.themoviedb.org/3"
+    timeout_seconds: float = 15.0
+
+
+@dataclass(frozen=True, slots=True)
 class AppSettings:
     database_path: Path
     allowed_roots: AllowedRoots
     auth: AuthSettings | None = None
+    ai: AISettings | None = None
+    tmdb: TMDBSettings | None = None
 
 
 def _as_mapping(value: object, *, label: str) -> Mapping[str, object]:
@@ -270,6 +287,83 @@ def _load_auth(data: Mapping[str, object]) -> AuthSettings | None:
     )
 
 
+def _load_ai(data: Mapping[str, object]) -> AISettings | None:
+    raw_ai = data.get("ai")
+    env_base = os.environ.get("STRMSYNC_AI_BASE_URL")
+    env_key = os.environ.get("STRMSYNC_AI_API_KEY")
+    env_model = os.environ.get("STRMSYNC_AI_MODEL")
+    env_timeout = os.environ.get("STRMSYNC_AI_TIMEOUT")
+    has_env = any(v is not None and v.strip() for v in (env_base, env_key, env_model))
+    if raw_ai is None and not has_env:
+        return None
+    section: Mapping[str, object] = (
+        _as_mapping(raw_ai, label="ai") if raw_ai is not None else {}
+    )
+    api_key = (
+        env_key.strip()
+        if env_key is not None and env_key.strip()
+        else str(section.get("api_key") or "").strip()
+    )
+    if not api_key:
+        return None
+    base_url = (
+        env_base.strip()
+        if env_base is not None and env_base.strip()
+        else str(section.get("base_url") or "https://api.openai.com/v1").strip()
+    )
+    model = (
+        env_model.strip()
+        if env_model is not None and env_model.strip()
+        else str(section.get("model") or "").strip()
+    )
+    if not model:
+        raise ConfigurationFileError(
+            "STRMSYNC_AI_MODEL (or ai.model) must be set when AI is enabled"
+        )
+    raw_timeout = (
+        env_timeout.strip()
+        if env_timeout is not None and env_timeout.strip()
+        else section.get("timeout_seconds", 60.0)
+    )
+    try:
+        timeout = float(raw_timeout)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as error:
+        raise ConfigurationFileError("STRMSYNC_AI_TIMEOUT must be a number") from error
+    if timeout <= 0:
+        raise ConfigurationFileError("STRMSYNC_AI_TIMEOUT must be positive")
+    return AISettings(
+        base_url=base_url.rstrip("/"),
+        api_key=api_key,
+        model=model,
+        timeout_seconds=timeout,
+    )
+
+
+def _load_tmdb(data: Mapping[str, object]) -> TMDBSettings | None:
+    raw_tmdb = data.get("tmdb")
+    env_key = os.environ.get("STRMSYNC_TMDB_API_KEY")
+    env_base = os.environ.get("STRMSYNC_TMDB_API_BASE")
+    has_env = bool(env_key and env_key.strip())
+    if raw_tmdb is None and not has_env:
+        return None
+    section: Mapping[str, object] = (
+        _as_mapping(raw_tmdb, label="tmdb") if raw_tmdb is not None else {}
+    )
+    api_key = (
+        env_key.strip()
+        if env_key is not None and env_key.strip()
+        else str(section.get("api_key") or "").strip()
+    )
+    if not api_key:
+        return None
+    api_base = (
+        env_base.strip()
+        if env_base is not None and env_base.strip()
+        else str(section.get("api_base") or "https://api.themoviedb.org/3").strip()
+    )
+    return TMDBSettings(api_key=api_key, api_base=api_base.rstrip("/"))
+
+
 def _parse_path_list_env(raw: str, name: str) -> tuple[Path, ...]:
     parts = [item.strip() for item in raw.replace("\r", "\n").replace("\n", ",").split(",")]
     paths = tuple(Path(item).expanduser() for item in parts if item)
@@ -303,6 +397,8 @@ def load_settings_from_env() -> AppSettings:
             ),
         ),
         auth=_load_auth({}),
+        ai=_load_ai({}),
+        tmdb=_load_tmdb({}),
     )
 
 
@@ -340,6 +436,8 @@ def load_settings_file(path: Path) -> AppSettings:
             destination_roots=destination_roots,
         ),
         auth=_load_auth(data),
+        ai=_load_ai(data),
+        tmdb=_load_tmdb(data),
     )
 
 

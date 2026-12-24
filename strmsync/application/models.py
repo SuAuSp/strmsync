@@ -130,3 +130,9 @@ class AdminAccount:
 class BootstrapAdminResult:
     account: AdminAccount
     generated_password: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AIPreferences:
+    naming_preferences: str
+    updated_at: datetime

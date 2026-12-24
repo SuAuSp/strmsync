@@ -1,9 +1,15 @@
 """Application use cases coordinating domain code and adapters."""
 
+from strmsync.application.ai_assist_service import (
+    DEFAULT_NAMING_PREFERENCES_TEMPLATE,
+    AIAssistService,
+    AITaskSuggestion,
+)
 from strmsync.application.auth_service import AuthService
 from strmsync.application.directory_service import DirectoryService
 from strmsync.application.models import (
     AdminAccount,
+    AIPreferences,
     BootstrapAdminResult,
     ScheduleState,
     StoredSyncRun,
@@ -28,9 +34,13 @@ from strmsync.application.versioned_config import (
 )
 
 __all__ = [
+    "AIAssistService",
+    "AIPreferences",
+    "AITaskSuggestion",
     "AdminAccount",
     "AuthService",
     "BootstrapAdminResult",
+    "DEFAULT_NAMING_PREFERENCES_TEMPLATE",
     "DirectoryService",
     "FileRuleDraft",
     "RuleService",

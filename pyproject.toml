@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.14",
     "fastapi>=0.115",
+    "httpx>=0.28",
     "Jinja2>=3.1",
     "pydantic>=2.10",
     "python-multipart>=0.0.20",
@@ -20,7 +21,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "httpx>=0.28",
     "mypy>=1.14",
     "pytest>=8.3",
     "ruff>=0.9",

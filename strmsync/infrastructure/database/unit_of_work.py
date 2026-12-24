@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from strmsync.infrastructure.database.engine import SessionFactory
 from strmsync.infrastructure.database.repositories import (
     AdminAccountRepository,
+    AIPreferencesRepository,
     ScheduleRepository,
     StateRepository,
     SyncRunRepository,
@@ -24,6 +25,7 @@ class SqlAlchemyUnitOfWork:
         self.runs: SyncRunRepository
         self.schedules: ScheduleRepository
         self.admin_accounts: AdminAccountRepository
+        self.ai_preferences: AIPreferencesRepository
 
     def __enter__(self) -> Self:
         if self._session is not None:
@@ -34,6 +36,7 @@ class SqlAlchemyUnitOfWork:
         self.runs = SyncRunRepository(self._session)
         self.schedules = ScheduleRepository(self._session)
         self.admin_accounts = AdminAccountRepository(self._session)
+        self.ai_preferences = AIPreferencesRepository(self._session)
         return self
 
     def __exit__(

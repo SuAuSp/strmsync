@@ -10,6 +10,24 @@
     <label>任务标识<input name="task_key" required value="{{ draft.task_key }}" {% if task_id %}readonly{% endif %} placeholder="例如 show-s01"></label>
     <label>首集<input name="first_episode" type="number" min="0" required value="{{ draft.first_episode }}"></label>
     <label class="wide">源视频目录<span class="path-control"><input id="source-root" name="source_root" required readonly value="{{ draft.source_root }}" placeholder="请通过目录选择器选择"><button type="button" data-directory-picker="source" data-target="source-root" {% if roots_locked %}disabled{% endif %}>选择目录</button></span><small>源目录只能通过服务器目录选择器填写。</small></label>
+    {% if ai_enabled %}
+    <div class="wide ai-assist-box" id="ai-assist-box">
+      <div class="ai-assist-header">
+        <div class="ai-assist-title">
+          <span class="ai-badge">AI</span>
+          <strong>智能填充表单</strong>
+          <span class="muted">{% if tmdb_enabled %}已连接 TMDB · {% endif %}{{ ai_model }}</span>
+        </div>
+        <button type="button" class="compact-button" id="ai-prefs-open">命名偏好</button>
+      </div>
+      <div class="ai-assist-row">
+        <input id="ai-user-hint" type="text" placeholder="可选补充要求，例如：第 2 季、偏移 -12、只要简中字幕…" aria-label="AI 补充要求">
+        <button type="button" class="primary-action" id="ai-fill-btn">✨ AI 智能填充</button>
+      </div>
+      <p id="ai-assist-status" class="ai-assist-status" role="status" hidden></p>
+      <div id="ai-assist-result" class="ai-assist-result" hidden></div>
+    </div>
+    {% endif %}
     <label class="wide">Emby 目标目录<span class="path-control"><input id="destination-root" aria-describedby="destination-status" name="destination_root" required value="{{ draft.destination_root }}" list="destination-roots" {% if roots_locked %}readonly{% endif %} placeholder="选择已有目录，或输入允许范围内的新目录"><button type="button" data-directory-picker="destination" data-target="destination-root" {% if roots_locked %}disabled{% endif %}>辅助选择</button></span><datalist id="destination-roots">{% for root in destination_roots %}<option value="{{ root.path }}">{% endfor %}</datalist><small>选择后仍可修改，也可填写允许范围内尚不存在的目录。<span id="destination-status" role="status"></span></small></label>
     <label>末集<input name="last_episode" type="number" min="0" value="{{ draft.last_episode if draft.last_episode is not none else '' }}" placeholder="留空表示不限"></label>
     <label class="check" id="create-destination-field"><input name="create_destination_if_missing" type="checkbox" {% if draft.create_destination_if_missing %}checked{% endif %}>允许创建合法但不存在的目标目录</label>
@@ -96,4 +114,23 @@
   </footer>
 </form>
 <dialog id="directory-dialog" aria-labelledby="directory-title"><form method="dialog"><div class="dialog-heading"><h2 id="directory-title">选择服务器目录</h2><button value="cancel" aria-label="关闭">×</button></div></form><div class="browser-toolbar"><button type="button" id="directory-parent">← 上一级</button><code id="directory-current"></code></div><nav id="directory-breadcrumbs" class="directory-breadcrumbs" aria-label="目录路径"></nav><input id="directory-filter" class="directory-filter" type="search" placeholder="输入关键词筛选当前目录…"><div id="directory-list" class="directory-list"></div><div class="dialog-actions"><button type="button" id="directory-select" class="primary-action">选择当前目录</button></div></dialog>
+{% if ai_enabled %}
+<dialog id="ai-preferences-dialog" aria-labelledby="ai-prefs-title">
+  <div class="dialog-heading">
+    <h2 id="ai-prefs-title">我的命名偏好</h2>
+    <button type="button" class="ghost-icon-btn" data-ai-prefs-close aria-label="关闭">×</button>
+  </div>
+  <p class="muted ai-prefs-desc">写下你的 Emby 目录、单集模板、字幕组优先级和外挂字幕后缀习惯；AI 填表时会自动结合历史任务与这里的规则。</p>
+  <textarea id="ai-prefs-textarea" rows="8" placeholder="例如：剧集目录用 S01/S02，模板用 S01E%02d - 简繁外挂★字幕组，简体字幕用 .default.chs.ass…">{{ ai_preferences }}</textarea>
+  <div class="ai-prefs-tools">
+    <button type="button" class="compact-button" id="ai-prefs-template" data-template="{{ default_naming_preferences }}">填入推荐模板</button>
+    <button type="button" class="compact-button" id="ai-prefs-summarize">从现有任务自动总结</button>
+    <span id="ai-prefs-status" class="muted" role="status"></span>
+  </div>
+  <div class="dialog-actions">
+    <button type="button" data-ai-prefs-close>取消</button>
+    <button type="button" id="ai-prefs-save" class="primary-action">保存偏好</button>
+  </div>
+</dialog>
+{% endif %}
 {% endblock %}

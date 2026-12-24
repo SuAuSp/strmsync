@@ -7,6 +7,7 @@ from typing import Self
 
 from strmsync.application.models import (
     AdminAccount,
+    AIPreferences,
     ScheduleState,
     StoredSyncRun,
     StoredTask,
@@ -30,6 +31,7 @@ class FakeStore:
         self.runs: dict[int, StoredSyncRun] = {}
         self.schedules: dict[int, ScheduleState] = {}
         self.admin_account: AdminAccount | None = None
+        self.ai_preferences: AIPreferences | None = None
         self.next_task_id = 1
         self.next_run_id = 1
         self.commit_count = 0
@@ -219,6 +221,22 @@ class FakeAdminAccountRepository:
         return account
 
 
+class FakeAIPreferencesRepository:
+    def __init__(self, store: FakeStore) -> None:
+        self.store = store
+
+    def get(self) -> AIPreferences | None:
+        return self.store.ai_preferences
+
+    def save(self, naming_preferences: str) -> AIPreferences:
+        prefs = AIPreferences(
+            naming_preferences=naming_preferences,
+            updated_at=datetime.now(UTC),
+        )
+        self.store.ai_preferences = prefs
+        return prefs
+
+
 class FakeUnitOfWork:
     def __init__(self, store: FakeStore) -> None:
         self.store = store
@@ -227,6 +245,7 @@ class FakeUnitOfWork:
         self.runs = FakeRunRepository(store)
         self.schedules = FakeScheduleRepository(store)
         self.admin_accounts = FakeAdminAccountRepository(store)
+        self.ai_preferences = FakeAIPreferencesRepository(store)
 
     def __enter__(self) -> Self:
         return self

@@ -18,6 +18,7 @@
 - **可选伴随元数据清理**：按任务显式开启，在删除 `.strm` 时仅按精确主干名清理同目录伴随文件（默认 `.nfo, -thumb.jpg`），不误碰 `tvshow.nfo` 等目录级文件，且在 dry-run 与动作日志中完全可见。
 - **独立定时调度与实时日志**：按任务独立启停定时扫描，基于 SSE 实时推送状态、已管理剧集与同步记录；支持原子写替换与安全根目录白名单限制。
 - **内置单管理员认证**：开启后首次启动自动生成随机临时密码（仅在日志打印一次），登录后强制修改密码；支持登录限流与 CLI 密码重置。
+- **可选 AI 智能填表 + TMDB 查库**：配置 OpenAI 兼容模型与 TMDB API 后，可基于历史任务范例、个人命名偏好、TMDB 真实季集信息与目标库 `tvshow.nfo`（续季自动复用已有剧集目录、新剧自动带上 `[tmdbid=...]`）一键回填表单，并由规划器自动校验防翻车。
 - **零构建前端 UI**：服务端渲染 + 原生 CSS/JS，支持浅色 / 深色 / 自动主题、卡片与表格双视图，以及手机端响应式适配。
 
 ---
@@ -77,6 +78,12 @@ docker compose logs -f strmsync
 | `STRMSYNC_AUTH_COOKIE_SECURE` | 是否为会话 Cookie 添加 `Secure` 属性（HTTPS 反代建议 `true`） | `false` |
 | `STRMSYNC_AUTH_PASSWORD_HASH` | 可选：静态模式密码哈希（由 `strmsync auth hash-password` 生成） | 未设置（走数据库首次改密模式） |
 | `STRMSYNC_AUTH_SESSION_SECRET` | 可选：固定会话签名密钥 | 自动生成并持久化 |
+| `STRMSYNC_AI_BASE_URL` | 可选：AI 模型 API 地址（OpenAI 兼容 `/v1`） | `https://api.openai.com/v1` |
+| `STRMSYNC_AI_API_KEY` | 可选：AI 模型 API Key（填写后启用表单 AI 智能填充） | 未设置（关闭 AI） |
+| `STRMSYNC_AI_MODEL` | 可选：AI 模型名称（如 `gpt-4o-mini`、`deepseek-chat`、`gemini-2.5-flash`） | 启用 AI 时必填 |
+| `STRMSYNC_AI_TIMEOUT` | 可选：AI 请求超时时间（秒） | `60` |
+| `STRMSYNC_TMDB_API_KEY` | 可选：TMDB API Key 或 v4 Read Access Token（启用后实时查 TMDB 剧季） | 未设置 |
+| `STRMSYNC_TMDB_API_BASE` | 可选：TMDB API 根地址（便于使用反代镜像） | `https://api.themoviedb.org/3` |
 
 > **常用运维命令**
 > - 更新升级：`docker compose pull && docker compose up -d`

@@ -22,6 +22,12 @@ services:
       STRMSYNC_AUTH_SESSION_TTL: "604800"
       # 通过 Nginx Proxy Manager 走 HTTPS 反代时设为 true；仅 HTTP 访问时改为 false
       STRMSYNC_AUTH_COOKIE_SECURE: "true"
+      # 可选：AI 智能填表（兼容 OpenAI / DeepSeek / Gemini / 中转站）与 TMDB 查库
+      # STRMSYNC_AI_BASE_URL: https://api.openai.com/v1
+      # STRMSYNC_AI_API_KEY: sk-...
+      # STRMSYNC_AI_MODEL: gpt-4o-mini
+      # STRMSYNC_TMDB_API_KEY: your_tmdb_api_key_or_read_token
+      # STRMSYNC_TMDB_API_BASE: https://api.themoviedb.org/3
       # 如偏好使用 settings.yaml 配置文件，可改设 STRMSYNC_SETTINGS: /app/settings.yaml 并挂载该文件
     volumes:
       - ./data:/app/data

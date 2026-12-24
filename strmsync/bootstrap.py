@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from sqlalchemy import Engine
 
 from strmsync.application import (
+    AIAssistService,
     AuthService,
     DirectoryService,
     RuleService,
@@ -12,6 +13,7 @@ from strmsync.application import (
     TaskOverviewService,
     TaskService,
 )
+from strmsync.infrastructure.ai import OpenAICompatibleClient, TMDBClient
 from strmsync.infrastructure.config import AppSettings
 from strmsync.infrastructure.database import (
     SqlAlchemyUnitOfWorkFactory,
@@ -32,6 +34,7 @@ class ApplicationRuntime:
     rules: RuleService
     overviews: TaskOverviewService
     auth: AuthService
+    ai_assist: AIAssistService
     scheduler: TaskManager
     sync_worker: ThreadedSyncService
 
@@ -55,6 +58,16 @@ def create_runtime(settings: AppSettings, *, migrate: bool = True) -> Applicatio
     directories = DirectoryService(policy)
     sync = SyncService(unit_of_work_factory, scanner, executor)
     sync_worker = ThreadedSyncService(sync)
+    llm_client = OpenAICompatibleClient(settings.ai) if settings.ai is not None else None
+    tmdb_client = TMDBClient(settings.tmdb) if settings.tmdb is not None else None
+    ai_assist = AIAssistService(
+        unit_of_work_factory,
+        directories,
+        scanner,
+        settings.allowed_roots.destination_roots,
+        llm=llm_client,
+        tmdb=tmdb_client,
+    )
     return ApplicationRuntime(
         engine=engine,
         tasks=TaskService(unit_of_work_factory, directories, scanner),
@@ -63,6 +76,7 @@ def create_runtime(settings: AppSettings, *, migrate: bool = True) -> Applicatio
         rules=RuleService(),
         overviews=TaskOverviewService(unit_of_work_factory),
         auth=AuthService(unit_of_work_factory),
+        ai_assist=ai_assist,
         scheduler=TaskManager(unit_of_work_factory, sync_worker),
         sync_worker=sync_worker,
     )

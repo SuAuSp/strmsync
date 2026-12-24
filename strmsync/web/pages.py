@@ -29,6 +29,7 @@ from strmsync.application import (
     expand_flat_config,
     flatten_versioned_config,
 )
+from strmsync.application.ai_assist_service import DEFAULT_NAMING_PREFERENCES_TEMPLATE
 from strmsync.application.exceptions import (
     ConfirmationRequiredError,
     PasswordChangeError,
@@ -335,7 +336,9 @@ def _form_context(
     draft: VersionedTaskDraft,
     **extra: object,
 ) -> dict[str, object]:
-    directories = _runtime(request).directories
+    runtime = _runtime(request)
+    directories = runtime.directories
+    ai = runtime.ai_assist
     raw_task_id = extra.get("task_id")
     task_id = raw_task_id if isinstance(raw_task_id, int) else None
     return {
@@ -344,6 +347,11 @@ def _form_context(
         "source_roots": directories.roots(DirectoryScope.SOURCE),
         "destination_roots": directories.roots(DirectoryScope.DESTINATION),
         "roots_locked": _roots_locked(request, task_id),
+        "ai_enabled": ai.ai_enabled,
+        "tmdb_enabled": ai.tmdb_enabled,
+        "ai_model": ai.model_name or "",
+        "ai_preferences": ai.get_preferences(),
+        "default_naming_preferences": DEFAULT_NAMING_PREFERENCES_TEMPLATE,
         **extra,
     }
 

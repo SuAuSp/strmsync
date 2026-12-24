@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
-from strmsync.application.models import AdminAccount, ScheduleState
+from strmsync.application.models import AdminAccount, AIPreferences, ScheduleState
 from strmsync.domain import (
     CurrentSnapshot,
     ManagedTarget,
@@ -21,6 +21,7 @@ from strmsync.domain import (
 )
 from strmsync.infrastructure.database.models import (
     AdminAccountRow,
+    AIPreferencesRow,
     ManagedTargetRow,
     NamingRuleRow,
     PathMappingRow,
@@ -479,6 +480,43 @@ class AdminAccountRepository:
             row.password_hash = password_hash
             row.session_secret = session_secret
             row.must_change_password = must_change_password
+            row.updated_at = now
+        self._session.flush()
+        return self._to_model(row)
+
+
+class AIPreferencesRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    @staticmethod
+    def _to_model(row: AIPreferencesRow) -> AIPreferences:
+        updated_at = (
+            row.updated_at.replace(tzinfo=UTC)
+            if row.updated_at.tzinfo is None
+            else row.updated_at
+        )
+        return AIPreferences(
+            naming_preferences=row.naming_preferences,
+            updated_at=updated_at,
+        )
+
+    def get(self) -> AIPreferences | None:
+        row = self._session.get(AIPreferencesRow, 1)
+        return self._to_model(row) if row is not None else None
+
+    def save(self, naming_preferences: str) -> AIPreferences:
+        row = self._session.get(AIPreferencesRow, 1)
+        now = datetime.now(UTC)
+        if row is None:
+            row = AIPreferencesRow(
+                id=1,
+                naming_preferences=naming_preferences,
+                updated_at=now,
+            )
+            self._session.add(row)
+        else:
+            row.naming_preferences = naming_preferences
             row.updated_at = now
         self._session.flush()
         return self._to_model(row)

@@ -13,7 +13,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from strmsync.application.ai_assist_service import DEFAULT_NAMING_PREFERENCES_TEMPLATE
 from strmsync.application.exceptions import (
+    AIAssistError,
     ApplicationError,
     ConfirmationRequiredError,
     TaskAlreadyExistsError,
@@ -44,10 +46,20 @@ from strmsync.web.mappers import (
 from strmsync.web.pages import render_error_page
 from strmsync.web.pages import router as page_router
 from strmsync.web.schemas import (
+    AIDraftResponse,
+    AIPreferencesRequest,
+    AIPreferencesResponse,
+    AIRuleDraftResponse,
+    AIStatusResponse,
+    AISuggestTaskRequest,
+    AISuggestTaskResponse,
+    AIVersionDraftResponse,
     DirectoryEntryResponse,
     DirectoryValidationRequest,
     ErrorResponse,
+    PathMappingRequest,
     PathValidationResponse,
+    PlanSummaryResponse,
     PreparationResponse,
     PreviewResponse,
     RuleTestRequest,
@@ -59,6 +71,9 @@ from strmsync.web.schemas import (
     TaskDraftRequest,
     TaskMutationRequest,
     TaskResponse,
+    TMDBSeasonResponse,
+    TMDBShowDetailResponse,
+    TMDBShowSummaryResponse,
 )
 
 RuntimeFactory = Callable[[AppSettings], ApplicationRuntime]
@@ -255,6 +270,12 @@ def create_app(
     async def bad_request(_request: Request, error: Exception) -> JSONResponse:
         return _error("invalid_request", str(error), status.HTTP_400_BAD_REQUEST)
 
+    @app.exception_handler(AIAssistError)
+    async def handle_ai_assist_error(
+        request: Request, exc: AIAssistError
+    ) -> JSONResponse:
+        return _error("ai_assist_error", str(exc), status.HTTP_400_BAD_REQUEST)
+
     @app.exception_handler(ApplicationError)
     @app.exception_handler(SchedulerError)
     async def service_error(_request: Request, error: Exception) -> JSONResponse:
@@ -388,5 +409,128 @@ def create_app(
     @app.get("/api/tasks/{task_id}/schedule", response_model=ScheduleResponse)
     async def schedule_status(task_id: int, request: Request) -> ScheduleResponse:
         return schedule_response(await _runtime(request).scheduler.status(task_id))
+
+    @app.get("/api/ai/status", response_model=AIStatusResponse)
+    async def ai_status(request: Request) -> AIStatusResponse:
+        ai = _runtime(request).ai_assist
+        return AIStatusResponse(
+            ai_enabled=ai.ai_enabled,
+            tmdb_enabled=ai.tmdb_enabled,
+            model=ai.model_name,
+            preferences=ai.get_preferences(),
+            default_preferences_template=DEFAULT_NAMING_PREFERENCES_TEMPLATE,
+        )
+
+    @app.put("/api/ai/preferences", response_model=AIPreferencesResponse)
+    async def update_ai_preferences(
+        payload: AIPreferencesRequest, request: Request
+    ) -> AIPreferencesResponse:
+        saved = _runtime(request).ai_assist.save_preferences(payload.naming_preferences)
+        return AIPreferencesResponse(naming_preferences=saved.naming_preferences)
+
+    @app.post("/api/ai/summarize-preferences", response_model=AIPreferencesResponse)
+    async def summarize_ai_preferences(request: Request) -> AIPreferencesResponse:
+        summary = _runtime(request).ai_assist.summarize_preferences()
+        return AIPreferencesResponse(naming_preferences=summary)
+
+    @app.post("/api/ai/suggest-task", response_model=AISuggestTaskResponse)
+    async def suggest_task(
+        payload: AISuggestTaskRequest, request: Request
+    ) -> AISuggestTaskResponse:
+        ai = _runtime(request).ai_assist
+        dest = (
+            Path(payload.destination_root)
+            if payload.destination_root and payload.destination_root.strip()
+            else None
+        )
+        suggestion = ai.suggest_task_draft(
+            Path(payload.source_root),
+            destination_root=dest,
+            user_hint=payload.user_hint,
+            tmdb_id=payload.tmdb_id,
+        )
+        draft = suggestion.draft
+        return AISuggestTaskResponse(
+            draft=AIDraftResponse(
+                task_key=draft.task_key,
+                source_root=draft.source_root,
+                destination_root=draft.destination_root,
+                first_episode=draft.first_episode,
+                last_episode=draft.last_episode,
+                create_destination_if_missing=draft.create_destination_if_missing,
+                overwrite_existing=draft.overwrite_existing,
+                companion_cleanup_suffixes=list(draft.companion_cleanup_suffixes),
+                path_mappings=[
+                    PathMappingRequest(
+                        source_prefix=m.source_prefix,
+                        media_prefix=m.media_prefix,
+                    )
+                    for m in draft.path_mappings
+                ],
+                versions=[
+                    AIVersionDraftResponse(
+                        destination_template=v.destination_template,
+                        priority=v.priority,
+                        rules=[
+                            AIRuleDraftResponse(
+                                source_pattern=r.source_pattern,
+                                output_kind=r.output_kind,
+                                target_suffix=r.target_suffix,
+                                episode_offset=r.episode_offset,
+                            )
+                            for r in v.rules
+                        ],
+                    )
+                    for v in draft.versions
+                ],
+            ),
+            reasoning=suggestion.reasoning,
+            plan_summary=(
+                PlanSummaryResponse(
+                    create_count=suggestion.plan_summary.create_count,
+                    update_count=suggestion.plan_summary.update_count,
+                    fallback_count=suggestion.plan_summary.fallback_count,
+                    delete_count=suggestion.plan_summary.delete_count,
+                    history_removal_count=suggestion.plan_summary.history_removal_count,
+                    ignored_count=suggestion.plan_summary.ignored_count,
+                    conflict_count=suggestion.plan_summary.conflict_count,
+                )
+                if suggestion.plan_summary is not None
+                else None
+            ),
+            validation_warnings=list(suggestion.validation_warnings),
+            tmdb_selected=(
+                TMDBShowDetailResponse(
+                    id=suggestion.tmdb_selected.id,
+                    name=suggestion.tmdb_selected.name,
+                    original_name=suggestion.tmdb_selected.original_name,
+                    first_air_date=suggestion.tmdb_selected.first_air_date,
+                    year=suggestion.tmdb_selected.year,
+                    seasons=[
+                        TMDBSeasonResponse(
+                            season_number=s.season_number,
+                            name=s.name,
+                            episode_count=s.episode_count,
+                            air_date=s.air_date,
+                        )
+                        for s in suggestion.tmdb_selected.seasons
+                    ],
+                )
+                if suggestion.tmdb_selected is not None
+                else None
+            ),
+            tmdb_candidates=[
+                TMDBShowSummaryResponse(
+                    id=c.id,
+                    name=c.name,
+                    original_name=c.original_name,
+                    first_air_date=c.first_air_date,
+                    year=c.year,
+                )
+                for c in suggestion.tmdb_candidates
+            ],
+            reused_existing_directory=suggestion.reused_existing_directory,
+            reused_match_reason=suggestion.reused_match_reason,
+        )
 
     return app
