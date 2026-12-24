@@ -908,7 +908,7 @@ async def scan_task(task_id: int, request: Request) -> RedirectResponse:
 @router.post("/tasks/{task_id}/schedule/start")
 async def start_task(task_id: int, request: Request) -> RedirectResponse:
     form = await request.form()
-    interval_seconds = int(str(form.get("interval_seconds", 1800)))
+    interval_seconds = int(str(form.get("interval_seconds", 300)))
     await _runtime(request).scheduler.start(task_id, interval_seconds)
     return _redirect_with_notice(
         _safe_return_url(form.get("next"), f"/tasks/{task_id}"), "started"

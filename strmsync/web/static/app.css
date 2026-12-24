@@ -354,15 +354,22 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   margin-bottom: 16px;
   overflow: hidden;
 }
-.stat-pill { padding: 13px 16px; position: relative; }
+.stat-pill {
+  padding: 10px 14px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .stat-pill + .stat-pill { border-left: 1px solid var(--line); }
-.stat-pill-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-weight: 500; }
+.stat-pill-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-weight: 500; white-space: nowrap; }
 .kpi-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
 .kpi-dot.kpi-accent { background: var(--accent); opacity: 0.85; }
 .kpi-dot.kpi-ok { background: var(--ok-dot); }
 .kpi-dot.kpi-muted { background: var(--muted); opacity: 0.5; }
 .kpi-dot.kpi-danger { background: var(--danger); }
-.stat-pill strong { display: block; margin-top: 4px; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.stat-pill strong { font-size: 18px; font-weight: 650; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .stat-pill.stat-running strong { color: var(--ok); }
 .stat-pill.stat-danger strong { color: var(--danger); }
 
@@ -642,6 +649,16 @@ dd { margin: 2px 0 0; font-size: 12.5px; font-weight: 550; font-variant-numeric:
 .schedule-start-form button { flex-shrink: 0; }
 .schedule-pause-form { margin: 0; }
 .schedule-pause-form button { width: 100%; }
+.danger-zone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-color: color-mix(in srgb, var(--danger-line) 75%, var(--line));
+}
+.danger-zone-copy h2 { margin-bottom: 4px; font-size: 14.5px; color: var(--danger); }
+.danger-zone-copy p { margin: 0; font-size: 12.5px; }
+.danger-zone .delete-form { margin: 0; flex-shrink: 0; }
 .panel h2 { font-size: 15px; font-weight: 650; letter-spacing: -0.015em; margin-bottom: 12px; }
 .details { margin: 0; }
 .details div { display: grid; grid-template-columns: 112px 1fr; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
@@ -1191,20 +1208,17 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
 
   /* Overview KPI Strip */
   .overview-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; }
-  .stat-pill { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .stat-pill { padding: 8px 11px; border-bottom: 1px solid var(--line); }
   .stat-pill + .stat-pill { border-left: 0; }
   .stat-pill:nth-child(even) { border-left: 1px solid var(--line); }
   .stat-pill:last-child:nth-child(odd) {
     grid-column: 1 / -1;
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
     border-bottom: 0;
     background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
   }
-  .stat-pill:last-child:nth-child(odd) strong { margin-top: 0; font-size: 18px; }
   .stat-pill:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
-  .stat-pill strong { font-size: 19px; }
+  .stat-pill-label { font-size: 11.5px; gap: 5px; }
+  .stat-pill strong { font-size: 16px; }
 
   /* Dashboard Toolbar, Cards & Table */
   .dashboard-toolbar { padding: 12px; gap: 10px; }
@@ -1236,19 +1250,20 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
   .controls {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    gap: 6px;
+    margin-bottom: 10px;
   }
+  .controls > form { display: flex; width: 100%; }
   .controls > .button-link,
-  .controls > form button { width: 100%; height: 36px; }
-  .controls > form:first-child button { height: 40px; }
-  .controls > form { grid-column: 1 / -1; display: flex; width: 100%; }
+  .controls > form button { width: 100%; height: 34px; padding: 0 10px; font-size: 12.5px; }
   .controls .delete-form { margin-left: 0; }
-  .controls .delete-form button { height: 34px; font-size: 12.5px; }
   .schedule-control { padding-top: 10px; }
   .schedule-start-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
   .schedule-start-form .interval-field { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12px; }
   .schedule-start-form .interval-field input { max-width: none; height: 38px; min-height: 38px; }
   .schedule-start-form button, .schedule-pause-form button { height: 38px; padding: 0 12px; }
+  .danger-zone { flex-direction: column; align-items: stretch; gap: 12px; }
+  .danger-zone .delete-form button { width: 100%; height: 36px; }
   .live-bar { display: flex; width: 100%; align-items: flex-start; margin-bottom: 12px; font-size: 12px; padding: 7px 11px; border-radius: 10px; }
   .live-dot { margin-top: 5px; }
   .details div { grid-template-columns: 82px minmax(0, 1fr); gap: 8px; padding: 8px 0; font-size: 13px; }

@@ -60,6 +60,20 @@
     }, 30000);
   }
 
+  const sidebarList = document.querySelector(".sidebar-list");
+  const activeSidebarTask = sidebarList?.querySelector(".sidebar-task.active");
+  if (sidebarList && activeSidebarTask) {
+    const scrollActiveSidebarTask = () => {
+      if (sidebarList.scrollWidth <= sidebarList.clientWidth) return;
+      const listRect = sidebarList.getBoundingClientRect();
+      const itemRect = activeSidebarTask.getBoundingClientRect();
+      const delta = (itemRect.left - listRect.left) - (listRect.width - itemRect.width) / 2;
+      sidebarList.scrollLeft = Math.max(0, sidebarList.scrollLeft + delta);
+    };
+    scrollActiveSidebarTask();
+    requestAnimationFrame(scrollActiveSidebarTask);
+  }
+
   const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
     (value) => value.toString(16).padStart(2, "0")).join("");
 

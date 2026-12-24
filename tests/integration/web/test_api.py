@@ -135,7 +135,7 @@ async def test_server_rendered_dashboard_and_task_detail(
     assert detail.status_code == 200
     assert str(source) in detail.text
     assert str(destination) in detail.text
-    assert 'name="interval_seconds" type="number" min="1" value="1800"' in detail.text
+    assert 'name="interval_seconds" type="number" min="1" value="300"' in detail.text
 
     form = await client.get("/tasks/new")
     assert "基础信息与目录" in form.text

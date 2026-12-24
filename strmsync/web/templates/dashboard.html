@@ -78,7 +78,7 @@
             {% if is_running %}
             <form method="post" action="/tasks/{{ item.task.id }}/schedule/pause" data-busy="暂停中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">暂停</button></form>
             {% else %}
-            <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 1800 }}"><button type="submit" class="compact-button">启动</button></form>
+            <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 300 }}"><button type="submit" class="compact-button">启动</button></form>
             {% endif %}
           </div>
           <div class="task-card-links">
@@ -131,7 +131,7 @@
               {% if is_running %}
               <form method="post" action="/tasks/{{ item.task.id }}/schedule/pause" data-busy="暂停中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">暂停</button></form>
               {% else %}
-              <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 1800 }}"><button type="submit" class="compact-button">启动</button></form>
+              <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 300 }}"><button type="submit" class="compact-button">启动</button></form>
               {% endif %}
               <a class="button-link compact-button" href="/tasks/{{ item.task.id }}/edit">编辑</a>
             </div>
