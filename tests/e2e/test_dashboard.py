@@ -384,3 +384,101 @@ def test_dashboard_sort_modes_direction_toggle_and_persistence(
         expect(page.locator("#toolbar-controls")).not_to_be_visible()
     finally:
         page.close()
+
+
+def test_pjax_navigation_and_async_actions_avoid_full_page_reload(
+    dashboard: tuple[str, Path, Path], browser: Browser
+) -> None:
+    url, source, library = dashboard
+
+    def create_via_api(task_key: str) -> int:
+        dest = library / task_key
+        dest.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "task_key": task_key,
+            "source_root": str(source),
+            "destination_root": str(dest),
+            "first_episode": 1,
+            "create_destination_if_missing": True,
+            "rules": [
+                {
+                    "rule_key": "mp4",
+                    "source_pattern": r"Show-(\d+)\.mp4$",
+                    "output_kind": "strm",
+                    "target_suffix": ".strm",
+                    "destination_template": "S01E%02d",
+                    "episode_offset": 0,
+                    "priority": 100,
+                }
+            ],
+            "path_mappings": [],
+            "confirmed": True,
+        }
+        response = httpx.post(f"{url}/api/tasks", json=payload)
+        assert response.status_code == 201, response.text
+        return int(response.json()["id"])
+
+    first_id = create_via_api("无刷新任务-S01")
+    second_id = create_via_api("无刷新任务-S02")
+
+    page = browser.new_page(viewport={"width": 1280, "height": 850})
+    try:
+        page.goto(url)
+        page.evaluate("window.__noReloadToken = 'alive'")
+
+        # Dashboard search + in-place start/pause/scan without reload
+        page.locator("#task-search").fill("S01")
+        card = page.locator(f'[data-task-card][data-task-id="{first_id}"]')
+        expect(card).to_be_visible()
+        card.get_by_role("button", name="启动").click()
+        expect(card.get_by_role("button", name="暂停")).to_be_visible()
+        expect(page.locator("#toast-stack")).to_contain_text("定时调度已启动")
+        assert page.evaluate("window.__noReloadToken") == "alive"
+        assert page.locator("#task-search").input_value() == "S01"
+
+        card.get_by_role("button", name="暂停").click()
+        expect(card.get_by_role("button", name="启动")).to_be_visible()
+        assert page.evaluate("window.__noReloadToken") == "alive"
+
+        # PJAX card navigation to task detail without reload
+        card.locator("h2 a").click()
+        expect(page).to_have_url(f"{url}/tasks/{first_id}")
+        expect(page.locator("h1")).to_have_text("无刷新任务-S01")
+        assert page.evaluate("window.__noReloadToken") == "alive"
+
+        # Keep reference to sidebar DOM node to prove sidebar is preserved on task switch
+        page.evaluate("window.__sidebarNode = document.querySelector('aside.sidebar')")
+
+        # Detail in-place start, update interval, pause, scan without reload
+        page.get_by_role("button", name="启动调度").click()
+        expect(page.get_by_role("button", name="暂停调度")).to_be_visible()
+        expect(page.locator("#task-state-badge")).to_have_text("运行中")
+        assert page.evaluate("window.__noReloadToken") == "alive"
+
+        page.locator('input[name="interval_seconds"]').fill("600")
+        page.get_by_role("button", name="应用间隔").click()
+        expect(page.locator("[data-schedule-interval] dd")).to_have_text("600 秒")
+        assert page.evaluate("window.__noReloadToken") == "alive"
+
+        page.get_by_role("button", name="暂停调度").click()
+        expect(page.get_by_role("button", name="启动调度")).to_be_visible()
+        assert page.evaluate("window.__noReloadToken") == "alive"
+
+        page.get_by_role("button", name="立即扫描").click()
+        expect(page.locator("#managed-target-count")).to_have_text("1")
+        assert page.evaluate("window.__noReloadToken") == "alive"
+
+        # Switch task via sidebar without reload or replacing sidebar DOM
+        page.locator(f'.sidebar-task[href="/tasks/{second_id}"]').click()
+        expect(page).to_have_url(f"{url}/tasks/{second_id}")
+        expect(page.locator("h1")).to_have_text("无刷新任务-S02")
+        assert page.evaluate("window.__noReloadToken") == "alive"
+        assert page.evaluate("document.querySelector('aside.sidebar') === window.__sidebarNode")
+
+        # Browser back via popstate without reload
+        page.go_back()
+        expect(page).to_have_url(f"{url}/tasks/{first_id}")
+        expect(page.locator("h1")).to_have_text("无刷新任务-S01")
+        assert page.evaluate("window.__noReloadToken") == "alive"
+    finally:
+        page.close()

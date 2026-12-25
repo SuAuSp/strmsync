@@ -10,6 +10,7 @@
   <script src="{{ url_for('static', path='/app.js') }}?v={{ static_version('app.js') }}" defer></script>
 </head>
 <body>
+  <div class="pjax-progress" id="pjax-progress" aria-hidden="true"></div>
   <header class="topbar">
     <div class="topbar-inner{% if has_sidebar %} topbar-fluid{% endif %}">
       <a class="brand" href="/">
@@ -49,6 +50,7 @@
       {% block content %}{% endblock %}
     </main>
   </div>
+  <div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="true"></div>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
     <div class="dialog-heading">
       <h2 id="confirm-title">确认操作</h2>

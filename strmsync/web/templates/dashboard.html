@@ -129,11 +129,11 @@
         {% if item.latest_run and item.latest_run.error and item.latest_run.status.value != 'conflict' %}<p class="error-line">{{ item.latest_run.error }}</p>{% endif %}
         <div class="task-card-footer">
           <div class="task-card-actions">
-            <form method="post" action="/tasks/{{ item.task.id }}/scan" data-busy="扫描中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">扫描</button></form>
+            <form method="post" action="/tasks/{{ item.task.id }}/scan" data-async-action="dashboard" data-busy="扫描中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">扫描</button></form>
             {% if is_running %}
-            <form method="post" action="/tasks/{{ item.task.id }}/schedule/pause" data-busy="暂停中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">暂停</button></form>
+            <form method="post" action="/tasks/{{ item.task.id }}/schedule/pause" data-async-action="dashboard" data-busy="暂停中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">暂停</button></form>
             {% else %}
-            <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 300 }}"><button type="submit" class="compact-button">启动</button></form>
+            <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-async-action="dashboard" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 300 }}"><button type="submit" class="compact-button">启动</button></form>
             {% endif %}
           </div>
           <div class="task-card-links">
@@ -183,11 +183,11 @@
           <td>{% if item.latest_run %}<time datetime="{{ item.latest_run.started_at|iso_utc }}" data-localtime>{{ item.latest_run.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>{% else %}—{% endif %}</td>
           <td class="text-right">
             <div class="table-actions">
-              <form method="post" action="/tasks/{{ item.task.id }}/scan" data-busy="扫描中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">扫描</button></form>
+              <form method="post" action="/tasks/{{ item.task.id }}/scan" data-async-action="dashboard" data-busy="扫描中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">扫描</button></form>
               {% if is_running %}
-              <form method="post" action="/tasks/{{ item.task.id }}/schedule/pause" data-busy="暂停中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">暂停</button></form>
+              <form method="post" action="/tasks/{{ item.task.id }}/schedule/pause" data-async-action="dashboard" data-busy="暂停中…"><input type="hidden" name="next" value="/"><button type="submit" class="compact-button">暂停</button></form>
               {% else %}
-              <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 300 }}"><button type="submit" class="compact-button">启动</button></form>
+              <form method="post" action="/tasks/{{ item.task.id }}/schedule/start" data-async-action="dashboard" data-busy="启动中…"><input type="hidden" name="next" value="/"><input type="hidden" name="interval_seconds" value="{{ item.schedule.interval_seconds if item.schedule else 300 }}"><button type="submit" class="compact-button">启动</button></form>
               {% endif %}
               <a class="button-link compact-button" href="/tasks/{{ item.task.id }}/edit">编辑</a>
             </div>

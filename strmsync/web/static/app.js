@@ -54,10 +54,72 @@
     });
   }
   formatLocalTimes();
-  if (document.querySelector("time[data-compact-time]")) {
-    setInterval(() => {
-      if (document.visibilityState !== "hidden") formatLocalTimes();
-    }, 30000);
+  setInterval(() => {
+    if (document.visibilityState !== "hidden" && document.querySelector("time[data-compact-time]")) {
+      formatLocalTimes();
+    }
+  }, 30000);
+
+  const progressBar = document.querySelector("#pjax-progress");
+  const toastStack = document.querySelector("#toast-stack");
+  let progressDelayTimer = null;
+  let progressHideTimer = null;
+
+  function startProgress() {
+    if (!progressBar) return;
+    clearTimeout(progressDelayTimer);
+    clearTimeout(progressHideTimer);
+    progressDelayTimer = setTimeout(() => {
+      progressBar.classList.remove("finishing");
+      progressBar.classList.add("loading");
+    }, 120);
+  }
+
+  function finishProgress() {
+    if (!progressBar) return;
+    clearTimeout(progressDelayTimer);
+    if (!progressBar.classList.contains("loading")) return;
+    progressBar.classList.remove("loading");
+    progressBar.classList.add("finishing");
+    progressHideTimer = setTimeout(() => {
+      progressBar.classList.remove("finishing");
+    }, 280);
+  }
+
+  function showToast(message, tone = "info") {
+    if (!message || !toastStack) return;
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${tone}`;
+    toast.setAttribute("role", "status");
+    const text = document.createElement("span");
+    text.textContent = message;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "toast-close";
+    closeBtn.setAttribute("aria-label", "关闭提示");
+    closeBtn.textContent = "×";
+    const dismiss = () => {
+      if (toast.classList.contains("leaving")) return;
+      toast.classList.add("leaving");
+      setTimeout(() => toast.remove(), 180);
+    };
+    closeBtn.addEventListener("click", dismiss);
+    toast.append(text, closeBtn);
+    toastStack.append(toast);
+    while (toastStack.children.length > 3) {
+      toastStack.firstElementChild?.remove();
+    }
+    setTimeout(dismiss, 3200);
+  }
+
+  function extractNotice(doc) {
+    const noticeEl = doc.querySelector("[data-notice]");
+    if (!noticeEl) return null;
+    const text = noticeEl.querySelector("span")?.textContent?.trim() || "";
+    const tone = noticeEl.classList.contains("notice-success")
+      ? "success"
+      : (noticeEl.classList.contains("notice-danger") ? "danger" : "info");
+    return text ? { text, tone } : null;
   }
 
   const TASK_SORT_FIELDS = new Set(["updated", "created", "scanned", "name"]);
@@ -155,26 +217,38 @@
     container.append(...items);
   }
 
-  const sidebarList = document.querySelector(".sidebar-list");
-  if (sidebarList) {
-    sortTaskContainer(sidebarList, ":scope > .sidebar-task", loadTaskSortPreference());
-  }
-  const activeSidebarTask = sidebarList?.querySelector(".sidebar-task.active");
-  if (sidebarList && activeSidebarTask) {
-    const scrollActiveSidebarTask = () => {
+  function scrollSidebarToActive(smooth = false) {
+    const sidebarList = document.querySelector(".sidebar-list");
+    const activeSidebarTask = sidebarList?.querySelector(".sidebar-task.active");
+    if (!sidebarList || !activeSidebarTask) return;
+    const scrollNow = () => {
       if (sidebarList.scrollWidth <= sidebarList.clientWidth) return;
       const listRect = sidebarList.getBoundingClientRect();
       const itemRect = activeSidebarTask.getBoundingClientRect();
       const delta = (itemRect.left - listRect.left) - (listRect.width - itemRect.width) / 2;
-      sidebarList.scrollLeft = Math.max(0, sidebarList.scrollLeft + delta);
+      const targetLeft = Math.max(0, sidebarList.scrollLeft + delta);
+      if (smooth && typeof sidebarList.scrollTo === "function") {
+        sidebarList.scrollTo({ left: targetLeft, behavior: "smooth" });
+      } else {
+        sidebarList.scrollLeft = targetLeft;
+      }
     };
-    scrollActiveSidebarTask();
-    requestAnimationFrame(scrollActiveSidebarTask);
+    scrollNow();
+    if (!smooth) requestAnimationFrame(scrollNow);
+  }
+
+  function initSidebar(smooth = false) {
+    const sidebarList = document.querySelector(".sidebar-list");
+    if (sidebarList) {
+      sortTaskContainer(sidebarList, ":scope > .sidebar-task", loadTaskSortPreference());
+    }
+    scrollSidebarToActive(smooth);
   }
 
   const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
     (value) => value.toString(16).padStart(2, "0")).join("");
 
+  function initTaskForm() {
   const taskForm = document.querySelector("#task-form");
   const versions = document.querySelector("#versions");
 
@@ -1129,6 +1203,51 @@
     });
   }
 
+  const destination = document.querySelector("#destination-root");
+  const destinationStatus = document.querySelector("#destination-status");
+  const createDestinationField = document.querySelector("#create-destination-field");
+  if (destination && destinationStatus) {
+    let validationTimer;
+    let validationId = 0;
+    async function validateDestination() {
+      const id = ++validationId;
+      const path = destination.value;
+      if (!path) {
+        destinationStatus.textContent = "";
+        delete destinationStatus.dataset.status;
+        createDestinationField?.classList.remove("is-optional");
+        return;
+      }
+      try {
+        const response = await fetch("/api/directories/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scope: "destination", path }),
+        });
+        const result = await response.json();
+        if (id !== validationId || destination.value !== path) return;
+        const labels = { existing: "目录已存在", creatable: "可在确认后创建", invalid: "路径无效" };
+        destinationStatus.dataset.status = result.status || "invalid";
+        destinationStatus.textContent = result.status === "invalid" && result.reason
+          ? `路径无效：${result.reason}`
+          : (labels[result.status] || "无法验证路径，请重试。");
+        createDestinationField?.classList.toggle("is-optional", result.status === "existing");
+      } catch {
+        if (id !== validationId || destination.value !== path) return;
+        destinationStatus.dataset.status = "invalid";
+        destinationStatus.textContent = "暂时无法验证。修改路径或移开焦点后重试。";
+      }
+    }
+    destination.addEventListener("input", () => {
+      clearTimeout(validationTimer);
+      validationTimer = setTimeout(validateDestination, 250);
+    });
+    destination.addEventListener("change", validateDestination);
+    destination.addEventListener("blur", validateDestination);
+    if (destination.value) validateDestination();
+  }
+  } // end initTaskForm
+
   const themeToggle = document.querySelector("#theme-toggle");
   if (themeToggle) {
     const modes = ["auto", "light", "dark"];
@@ -1184,9 +1303,10 @@
     setInterval(checkHealth, 30000);
   }
 
-  document.querySelectorAll("[data-notice] .notice-close").forEach((button) => {
-    button.addEventListener("click", () => button.closest("[data-notice]")?.remove());
-  });
+  let dashboardController = null;
+  let activeEventSource = null;
+  let pageAbort = new AbortController();
+  let navAbort = null;
 
   const TASK_SORT_LABELS = {
     updated: "最近更新",
@@ -1194,230 +1314,239 @@
     scanned: "最近扫描",
     name: "任务名称",
   };
-  const dashboardToolbar = document.querySelector("#dashboard-toolbar");
-  const toolbarToggle = document.querySelector("#toolbar-toggle");
-  const toolbarControls = document.querySelector("#toolbar-controls");
-  const toolbarResetWrap = document.querySelector("#toolbar-reset-wrap");
-  const toolbarResetBtn = document.querySelector("#toolbar-reset");
-  const taskSearch = document.querySelector("#task-search");
-  const filterButtons = [...document.querySelectorAll("[data-filter]")];
-  const viewButtons = [...document.querySelectorAll("[data-view-mode]")];
-  const sortPriorityButton = document.querySelector("#task-sort-priority");
-  const sortDropdown = document.querySelector("#task-sort-dropdown");
-  const sortTrigger = document.querySelector("#task-sort-trigger");
-  const sortTriggerLabel = sortTrigger?.querySelector("[data-sort-label]");
-  const sortMenu = document.querySelector("#task-sort-menu");
-  const sortOptions = [...document.querySelectorAll("[data-sort-option]")];
-  const sortDirButton = document.querySelector("#task-sort-dir");
-  const cardsWrap = document.querySelector("#task-cards-wrap");
-  const taskGrid = document.querySelector("#task-grid");
-  const tableWrap = document.querySelector("#task-table-wrap");
-  const tableBody = tableWrap?.querySelector("tbody");
-  const taskCards = [...document.querySelectorAll("[data-task-card]")];
-  const taskRows = [...document.querySelectorAll("[data-task-row]")];
-  const filterEmpty = document.querySelector("#task-filter-empty");
 
-  let activeFilter = "all";
-  let priorityFirst = true;
-  let currentSortBy = "updated";
-  let currentSortDir = "desc";
-  let applyTaskSortFn = null;
-  let applyTaskFilterFn = null;
+  function initDashboard(signal) {
+    dashboardController = null;
+    const dashboardToolbar = document.querySelector("#dashboard-toolbar");
+    const toolbarToggle = document.querySelector("#toolbar-toggle");
+    const toolbarControls = document.querySelector("#toolbar-controls");
+    const toolbarResetWrap = document.querySelector("#toolbar-reset-wrap");
+    const toolbarResetBtn = document.querySelector("#toolbar-reset");
+    const taskSearch = document.querySelector("#task-search");
+    const filterButtons = [...document.querySelectorAll("[data-filter]")];
+    const viewButtons = [...document.querySelectorAll("[data-view-mode]")];
+    const sortPriorityButton = document.querySelector("#task-sort-priority");
+    const sortDropdown = document.querySelector("#task-sort-dropdown");
+    const sortTrigger = document.querySelector("#task-sort-trigger");
+    const sortTriggerLabel = sortTrigger?.querySelector("[data-sort-label]");
+    const sortMenu = document.querySelector("#task-sort-menu");
+    const sortOptions = [...document.querySelectorAll("[data-sort-option]")];
+    const sortDirButton = document.querySelector("#task-sort-dir");
+    const cardsWrap = document.querySelector("#task-cards-wrap");
+    const taskGrid = document.querySelector("#task-grid");
+    const tableWrap = document.querySelector("#task-table-wrap");
+    const tableBody = tableWrap?.querySelector("tbody");
+    const filterEmpty = document.querySelector("#task-filter-empty");
+    if (!dashboardToolbar && !taskGrid && !tableBody) return;
 
-  function setSortMenuOpen(open) {
-    if (!sortDropdown || !sortTrigger || !sortMenu) return;
-    sortDropdown.classList.toggle("open", open);
-    sortTrigger.setAttribute("aria-expanded", String(open));
-    sortMenu.hidden = !open;
-  }
+    let activeFilter = "all";
+    let priorityFirst = true;
+    let currentSortBy = "updated";
+    let currentSortDir = "desc";
+    let applyTaskSortFn = null;
+    let applyTaskFilterFn = null;
 
-  function syncToolbarResetVisibility() {
-    if (!toolbarResetWrap) return;
-    const isModified = activeFilter !== "all" || !priorityFirst || currentSortBy !== "updated" || currentSortDir !== "desc";
-    toolbarResetWrap.hidden = !isModified;
-  }
-
-  if (dashboardToolbar && toolbarToggle) {
-    function setToolbarOpen(open) {
-      dashboardToolbar.classList.toggle("controls-open", open);
-      toolbarToggle.setAttribute("aria-expanded", String(open));
-      toolbarToggle.setAttribute("aria-label", open ? "收起视图与筛选选项" : "展开视图与筛选选项");
-      if (!open) setSortMenuOpen(false);
-    }
-    toolbarToggle.addEventListener("click", (event) => {
-      event.stopPropagation();
-      setToolbarOpen(!dashboardToolbar.classList.contains("controls-open"));
-    });
-    document.addEventListener("click", (event) => {
-      if (sortDropdown?.classList.contains("open") && !sortDropdown.contains(event.target)) {
-        setSortMenuOpen(false);
-      }
-      if (!dashboardToolbar.classList.contains("controls-open")) return;
-      if (toolbarControls?.contains(event.target) || toolbarToggle.contains(event.target)) return;
-      setToolbarOpen(false);
-    });
-    document.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") return;
-      if (sortDropdown?.classList.contains("open")) {
-        setSortMenuOpen(false);
-        sortTrigger?.focus();
-        return;
-      }
-      if (dashboardToolbar.classList.contains("controls-open")) {
-        setToolbarOpen(false);
-        toolbarToggle.focus();
-      }
-    });
-  }
-
-  if (sortTrigger && sortDirButton && (taskGrid || tableBody)) {
-    ({ priorityFirst, sortBy: currentSortBy, sortDir: currentSortDir } = loadTaskSortPreference());
-
-    function renderSortControls() {
-      sortTrigger.dataset.sortValue = currentSortBy;
-      if (sortTriggerLabel) sortTriggerLabel.textContent = TASK_SORT_LABELS[currentSortBy] || currentSortBy;
-      sortOptions.forEach((option) => {
-        const selected = option.dataset.sortOption === currentSortBy;
-        option.classList.toggle("active", selected);
-        option.setAttribute("aria-selected", String(selected));
-      });
-      if (sortPriorityButton) {
-        sortPriorityButton.classList.toggle("active", priorityFirst);
-        sortPriorityButton.setAttribute("aria-pressed", String(priorityFirst));
-      }
-      const isAsc = currentSortDir === "asc";
-      sortDirButton.dataset.sortDir = currentSortDir;
-      const label = isAsc ? "正序" : "倒序";
-      const title = isAsc ? "当前：正序（点击切换倒序）" : "当前：倒序（点击切换正序）";
-      sortDirButton.title = title;
-      sortDirButton.setAttribute("aria-label", title);
-      const span = sortDirButton.querySelector("span");
-      if (span) span.textContent = label;
+    function setSortMenuOpen(open) {
+      if (!sortDropdown || !sortTrigger || !sortMenu) return;
+      sortDropdown.classList.toggle("open", open);
+      sortTrigger.setAttribute("aria-expanded", String(open));
+      sortMenu.hidden = !open;
     }
 
-    function applyTaskSort(persist = false) {
-      renderSortControls();
-      const sortSpec = { priorityFirst, sortBy: currentSortBy, sortDir: currentSortDir };
-      sortTaskContainer(taskGrid, ":scope > [data-task-card]", sortSpec);
-      sortTaskContainer(tableBody, ":scope > [data-task-row]", sortSpec);
-      syncToolbarResetVisibility();
-      if (persist) saveTaskSortPreference(priorityFirst, currentSortBy, currentSortDir);
+    function syncToolbarResetVisibility() {
+      if (!toolbarResetWrap) return;
+      const isModified = activeFilter !== "all" || !priorityFirst || currentSortBy !== "updated" || currentSortDir !== "desc";
+      toolbarResetWrap.hidden = !isModified;
     }
 
-    applyTaskSortFn = applyTaskSort;
-    applyTaskSort(false);
-
-    sortPriorityButton?.addEventListener("click", () => {
-      priorityFirst = !priorityFirst;
-      applyTaskSort(true);
-    });
-
-    sortTrigger.addEventListener("click", (event) => {
-      event.stopPropagation();
-      setSortMenuOpen(!sortDropdown?.classList.contains("open"));
-    });
-
-    sortOptions.forEach((option) => {
-      option.addEventListener("click", (event) => {
+    if (dashboardToolbar && toolbarToggle) {
+      function setToolbarOpen(open) {
+        dashboardToolbar.classList.toggle("controls-open", open);
+        toolbarToggle.setAttribute("aria-expanded", String(open));
+        toolbarToggle.setAttribute("aria-label", open ? "收起视图与筛选选项" : "展开视图与筛选选项");
+        if (!open) setSortMenuOpen(false);
+      }
+      toolbarToggle.addEventListener("click", (event) => {
         event.stopPropagation();
-        const nextBy = option.dataset.sortOption;
-        setSortMenuOpen(false);
-        if (!nextBy || !TASK_SORT_FIELDS.has(nextBy)) return;
-        currentSortBy = nextBy;
-        currentSortDir = defaultSortDir(currentSortBy);
+        setToolbarOpen(!dashboardToolbar.classList.contains("controls-open"));
+      });
+      document.addEventListener("click", (event) => {
+        if (sortDropdown?.classList.contains("open") && !sortDropdown.contains(event.target)) {
+          setSortMenuOpen(false);
+        }
+        if (!dashboardToolbar.classList.contains("controls-open")) return;
+        if (toolbarControls?.contains(event.target) || toolbarToggle.contains(event.target)) return;
+        setToolbarOpen(false);
+      }, { signal });
+      document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        if (sortDropdown?.classList.contains("open")) {
+          setSortMenuOpen(false);
+          sortTrigger?.focus();
+          return;
+        }
+        if (dashboardToolbar.classList.contains("controls-open")) {
+          setToolbarOpen(false);
+          toolbarToggle.focus();
+        }
+      }, { signal });
+    }
+
+    if (sortTrigger && sortDirButton && (taskGrid || tableBody)) {
+      ({ priorityFirst, sortBy: currentSortBy, sortDir: currentSortDir } = loadTaskSortPreference());
+
+      function renderSortControls() {
+        sortTrigger.dataset.sortValue = currentSortBy;
+        if (sortTriggerLabel) sortTriggerLabel.textContent = TASK_SORT_LABELS[currentSortBy] || currentSortBy;
+        sortOptions.forEach((option) => {
+          const selected = option.dataset.sortOption === currentSortBy;
+          option.classList.toggle("active", selected);
+          option.setAttribute("aria-selected", String(selected));
+        });
+        if (sortPriorityButton) {
+          sortPriorityButton.classList.toggle("active", priorityFirst);
+          sortPriorityButton.setAttribute("aria-pressed", String(priorityFirst));
+        }
+        const isAsc = currentSortDir === "asc";
+        sortDirButton.dataset.sortDir = currentSortDir;
+        const label = isAsc ? "正序" : "倒序";
+        const title = isAsc ? "当前：正序（点击切换倒序）" : "当前：倒序（点击切换正序）";
+        sortDirButton.title = title;
+        sortDirButton.setAttribute("aria-label", title);
+        const span = sortDirButton.querySelector("span");
+        if (span) span.textContent = label;
+      }
+
+      function applyTaskSort(persist = false) {
+        renderSortControls();
+        const sortSpec = { priorityFirst, sortBy: currentSortBy, sortDir: currentSortDir };
+        sortTaskContainer(taskGrid, ":scope > [data-task-card]", sortSpec);
+        sortTaskContainer(tableBody, ":scope > [data-task-row]", sortSpec);
+        syncToolbarResetVisibility();
+        if (persist) saveTaskSortPreference(priorityFirst, currentSortBy, currentSortDir);
+      }
+
+      applyTaskSortFn = applyTaskSort;
+      applyTaskSort(false);
+
+      sortPriorityButton?.addEventListener("click", () => {
+        priorityFirst = !priorityFirst;
         applyTaskSort(true);
       });
-    });
 
-    sortDirButton.addEventListener("click", () => {
-      currentSortDir = currentSortDir === "desc" ? "asc" : "desc";
-      applyTaskSort(true);
-    });
-  }
+      sortTrigger.addEventListener("click", (event) => {
+        event.stopPropagation();
+        setSortMenuOpen(!sortDropdown?.classList.contains("open"));
+      });
 
-  if (viewButtons.length && cardsWrap && tableWrap) {
-    function applyViewMode(mode) {
-      const normalized = mode === "table" ? "table" : "cards";
-      cardsWrap.hidden = normalized !== "cards";
-      tableWrap.hidden = normalized !== "table";
+      sortOptions.forEach((option) => {
+        option.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const nextBy = option.dataset.sortOption;
+          setSortMenuOpen(false);
+          if (!nextBy || !TASK_SORT_FIELDS.has(nextBy)) return;
+          currentSortBy = nextBy;
+          currentSortDir = defaultSortDir(currentSortBy);
+          applyTaskSort(true);
+        });
+      });
+
+      sortDirButton.addEventListener("click", () => {
+        currentSortDir = currentSortDir === "desc" ? "asc" : "desc";
+        applyTaskSort(true);
+      });
+    }
+
+    if (viewButtons.length && cardsWrap && tableWrap) {
+      function applyViewMode(mode) {
+        const normalized = mode === "table" ? "table" : "cards";
+        cardsWrap.hidden = normalized !== "cards";
+        tableWrap.hidden = normalized !== "table";
+        viewButtons.forEach((button) => {
+          const active = button.dataset.viewMode === normalized;
+          button.classList.toggle("active", active);
+          button.setAttribute("aria-pressed", String(active));
+        });
+        try { localStorage.setItem("strmsync-view", normalized); } catch {}
+      }
+      let initialView = "cards";
+      try {
+        const savedView = localStorage.getItem("strmsync-view");
+        if (savedView === "table" || savedView === "cards") initialView = savedView;
+      } catch {}
+      applyViewMode(initialView);
       viewButtons.forEach((button) => {
-        const active = button.dataset.viewMode === normalized;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
+        button.addEventListener("click", () => applyViewMode(button.dataset.viewMode));
       });
-      try { localStorage.setItem("strmsync-view", normalized); } catch {}
     }
-    let initialView = "cards";
-    try {
-      const savedView = localStorage.getItem("strmsync-view");
-      if (savedView === "table" || savedView === "cards") initialView = savedView;
-    } catch {}
-    applyViewMode(initialView);
-    viewButtons.forEach((button) => {
-      button.addEventListener("click", () => applyViewMode(button.dataset.viewMode));
+
+    if ((taskGrid || tableBody) && (taskSearch || filterButtons.length)) {
+      function matchesItem(element, keyword) {
+        const matchesKeyword = !keyword || (element.dataset.search || "").includes(keyword);
+        const matchesState = activeFilter === "all" ||
+          (activeFilter === "issue"
+            ? element.dataset.issue === "true"
+            : element.dataset.state === activeFilter);
+        return matchesKeyword && matchesState;
+      }
+      function applyTaskFilter() {
+        const keyword = (taskSearch?.value || "").trim().toLowerCase();
+        let visible = 0;
+        const liveCards = taskGrid ? [...taskGrid.querySelectorAll(":scope > [data-task-card]")] : [];
+        const liveRows = tableBody ? [...tableBody.querySelectorAll(":scope > [data-task-row]")] : [];
+        liveCards.forEach((card) => {
+          const show = matchesItem(card, keyword);
+          card.hidden = !show;
+          if (show) visible += 1;
+        });
+        liveRows.forEach((row) => {
+          row.hidden = !matchesItem(row, keyword);
+        });
+        if (filterEmpty) filterEmpty.hidden = visible > 0;
+        syncToolbarResetVisibility();
+      }
+      applyTaskFilterFn = applyTaskFilter;
+      taskSearch?.addEventListener("input", applyTaskFilter);
+      filterButtons.forEach((button) => {
+        button.addEventListener("click", () => {
+          activeFilter = button.dataset.filter || "all";
+          filterButtons.forEach((item) => item.classList.toggle("active", item === button));
+          applyTaskFilter();
+        });
+      });
+    }
+
+    toolbarResetBtn?.addEventListener("click", () => {
+      activeFilter = "all";
+      filterButtons.forEach((item) => item.classList.toggle("active", item.dataset.filter === "all"));
+      priorityFirst = true;
+      currentSortBy = "updated";
+      currentSortDir = "desc";
+      applyTaskSortFn?.(true);
+      applyTaskFilterFn?.();
     });
-  }
+    syncToolbarResetVisibility();
 
-  if ((taskCards.length || taskRows.length) && (taskSearch || filterButtons.length)) {
-    function matchesItem(element, keyword) {
-      const matchesKeyword = !keyword || (element.dataset.search || "").includes(keyword);
-      const matchesState = activeFilter === "all" ||
-        (activeFilter === "issue"
-          ? element.dataset.issue === "true"
-          : element.dataset.state === activeFilter);
-      return matchesKeyword && matchesState;
-    }
-    function applyTaskFilter() {
-      const keyword = (taskSearch?.value || "").trim().toLowerCase();
-      let visible = 0;
-      taskCards.forEach((card) => {
-        const show = matchesItem(card, keyword);
-        card.hidden = !show;
-        if (show) visible += 1;
-      });
-      taskRows.forEach((row) => {
-        row.hidden = !matchesItem(row, keyword);
-      });
-      if (filterEmpty) filterEmpty.hidden = visible > 0;
-      syncToolbarResetVisibility();
-    }
-    applyTaskFilterFn = applyTaskFilter;
-    taskSearch?.addEventListener("input", applyTaskFilter);
-    filterButtons.forEach((button) => {
-      button.addEventListener("click", () => {
-        activeFilter = button.dataset.filter || "all";
-        filterButtons.forEach((item) => item.classList.toggle("active", item === button));
-        applyTaskFilter();
-      });
-    });
-  }
-
-  toolbarResetBtn?.addEventListener("click", () => {
-    activeFilter = "all";
-    filterButtons.forEach((item) => item.classList.toggle("active", item.dataset.filter === "all"));
-    priorityFirst = true;
-    currentSortBy = "updated";
-    currentSortDir = "desc";
-    applyTaskSortFn?.(true);
-    applyTaskFilterFn?.();
-  });
-  syncToolbarResetVisibility();
-
-  const status = document.querySelector("[data-task-events]");
-  if (status && window.EventSource) {
-    const stream = new EventSource(status.dataset.taskEvents);
-    const liveText = status.querySelector(".live-text") || status;
-    const setLiveStatus = (text, state) => {
-      liveText.textContent = text;
-      status.dataset.liveState = state;
+    dashboardController = {
+      refresh() {
+        applyTaskSortFn?.(false);
+        applyTaskFilterFn?.();
+      },
     };
-    const history = document.querySelector("#run-history");
-    const targetsContainer = document.querySelector("#managed-targets");
-    const stateBadge = document.querySelector("#task-state-badge");
-    const targetCount = document.querySelector("#managed-target-count");
-    const nextRunCell = document.querySelector("[data-schedule-next] dd");
-    const intervalCell = document.querySelector("[data-schedule-interval] dd");
-    const latestRunCell = document.querySelector("[data-latest-run]");
+  }
+
+  function initTaskEvents() {
+    const status = document.querySelector("[data-task-events]");
+    if (!status || !window.EventSource) return;
+    const stream = new EventSource(status.dataset.taskEvents);
+    activeEventSource = stream;
+    const setLiveStatus = (text, state) => {
+      const liveEl = document.querySelector("[data-task-events]");
+      if (!liveEl) return;
+      const liveText = liveEl.querySelector(".live-text") || liveEl;
+      liveText.textContent = text;
+      liveEl.dataset.liveState = state;
+    };
     stream.addEventListener("task", (event) => {
       const data = JSON.parse(event.data);
       const latestLabel = data.latest_status ? (RUN_STATUS_LABELS[data.latest_status] || data.latest_status) : "";
@@ -1425,6 +1554,7 @@
         `实时状态：${data.enabled ? "运行中" : "已暂停"} · 已管理 ${data.managed_target_count} 个目标${latestLabel ? ` · 最近结果 ${latestLabel}` : ""}`,
         "connected",
       );
+      const stateBadge = document.querySelector("#task-state-badge");
       if (stateBadge) {
         const scanning = data.latest_status === "running";
         stateBadge.className = `state ${scanning ? "active" : (data.enabled ? "running" : "paused")}`;
@@ -1439,9 +1569,11 @@
       if (activeSidebarMeta && data.managed_target_count !== undefined) {
         activeSidebarMeta.textContent = String(data.managed_target_count);
       }
+      const targetCount = document.querySelector("#managed-target-count");
       if (targetCount && data.managed_target_count !== undefined) {
         targetCount.textContent = String(data.managed_target_count);
       }
+      const latestRunCell = document.querySelector("[data-latest-run]");
       if (latestRunCell) {
         if (data.latest_status) {
           const badge = document.createElement("span");
@@ -1466,6 +1598,7 @@
           latestRunCell.replaceChildren(muted);
         }
       }
+      const intervalCell = document.querySelector("[data-schedule-interval] dd");
       if (intervalCell) {
         if (data.interval_seconds !== null && data.interval_seconds !== undefined) {
           intervalCell.textContent = `${data.interval_seconds} 秒`;
@@ -1476,6 +1609,7 @@
           intervalCell.replaceChildren(muted);
         }
       }
+      const nextRunCell = document.querySelector("[data-schedule-next] dd");
       if (nextRunCell) {
         if (data.enabled && data.next_run_at) {
           const time = document.createElement("time");
@@ -1493,6 +1627,8 @@
       }
     });
     stream.addEventListener("history", (event) => {
+      const history = document.querySelector("#run-history");
+      if (!history) return;
       const openKeys = new Set([...history.querySelectorAll("[data-log-key][open]")]
         .map((item) => item.dataset.logKey));
       history.innerHTML = JSON.parse(event.data);
@@ -1502,6 +1638,7 @@
       });
     });
     stream.addEventListener("targets", (event) => {
+      const targetsContainer = document.querySelector("#managed-targets");
       if (!targetsContainer) return;
       const openKeys = new Set([...targetsContainer.querySelectorAll("[data-target-key][open]")]
         .map((item) => item.dataset.targetKey));
@@ -1517,48 +1654,261 @@
     stream.onerror = () => { setLiveStatus("实时状态连接中断，浏览器将自动重连。", "error"); };
   }
 
-  const destination = document.querySelector("#destination-root");
-  const destinationStatus = document.querySelector("#destination-status");
-  const createDestinationField = document.querySelector("#create-destination-field");
-  if (destination && destinationStatus) {
-    let validationTimer;
-    let validationId = 0;
-    async function validateDestination() {
-      const id = ++validationId;
-      const path = destination.value;
-      if (!path) {
-        destinationStatus.textContent = "";
-        delete destinationStatus.dataset.status;
-        createDestinationField?.classList.remove("is-optional");
+  function cleanupPage() {
+    pageAbort.abort();
+    pageAbort = new AbortController();
+    if (activeEventSource) {
+      activeEventSource.close();
+      activeEventSource = null;
+    }
+    dashboardController = null;
+  }
+
+  function initPage({ skipSidebar = false } = {}) {
+    formatLocalTimes();
+    if (!skipSidebar) initSidebar(false);
+    initTaskForm();
+    initDashboard(pageAbort.signal);
+    initTaskEvents();
+  }
+
+  function syncSidebarFromDoc(newDoc) {
+    const shell = document.querySelector(".shell");
+    const topbarInner = document.querySelector(".topbar-inner");
+    const currentSidebar = shell?.querySelector("aside.sidebar");
+    const incomingSidebar = newDoc.querySelector("aside.sidebar");
+    const nextHasSidebar = Boolean(incomingSidebar);
+
+    topbarInner?.classList.toggle("topbar-fluid", nextHasSidebar);
+    shell?.classList.toggle("shell-with-sidebar", nextHasSidebar);
+    shell?.classList.toggle("shell-no-sidebar", !nextHasSidebar);
+
+    if (currentSidebar && incomingSidebar) {
+      const currentItems = [...currentSidebar.querySelectorAll(".sidebar-task")];
+      const incomingItems = [...incomingSidebar.querySelectorAll(".sidebar-task")];
+      const incomingByHref = new Map(incomingItems.map((el) => [el.getAttribute("href"), el]));
+      const sameSet = currentItems.length === incomingItems.length &&
+        currentItems.every((el) => incomingByHref.has(el.getAttribute("href")));
+
+      if (sameSet) {
+        currentItems.forEach((item) => {
+          const match = incomingByHref.get(item.getAttribute("href"));
+          if (!match) return;
+          const isActive = match.classList.contains("active");
+          item.classList.toggle("active", isActive);
+          if (isActive) item.setAttribute("aria-current", "page");
+          else item.removeAttribute("aria-current");
+          const curDot = item.querySelector(".sidebar-dot");
+          const newDot = match.querySelector(".sidebar-dot");
+          if (curDot && newDot) curDot.className = newDot.className;
+          const curMeta = item.querySelector(".sidebar-task-meta");
+          const newMeta = match.querySelector(".sidebar-task-meta");
+          if (curMeta && newMeta) curMeta.textContent = newMeta.textContent;
+          for (const attr of ["data-status-rank", "data-updated", "data-scanned"]) {
+            const val = match.getAttribute(attr);
+            if (val !== null) item.setAttribute(attr, val);
+          }
+        });
+        const curCount = currentSidebar.querySelector(".sidebar-count");
+        const newCount = incomingSidebar.querySelector(".sidebar-count");
+        if (curCount && newCount) curCount.textContent = newCount.textContent;
+        scrollSidebarToActive(true);
+        return true; // preserved existing sidebar DOM
+      }
+      currentSidebar.replaceWith(document.importNode(incomingSidebar, true));
+      return false;
+    }
+
+    if (!currentSidebar && incomingSidebar && shell) {
+      shell.prepend(document.importNode(incomingSidebar, true));
+      return false;
+    }
+    if (currentSidebar && !incomingSidebar) {
+      currentSidebar.remove();
+      return true;
+    }
+    return true;
+  }
+
+  function isPjaxEligibleUrl(url) {
+    if (url.origin !== window.location.origin) return false;
+    const path = url.pathname;
+    return path === "/" || path === "/tasks/new" || /^\/tasks\/\d+(?:\/(?:edit|preview))?$/.test(path);
+  }
+
+  async function navigateTo(rawHref, { pushHistory = true, scrollTop = true } = {}) {
+    let url;
+    try {
+      url = new URL(rawHref, window.location.href);
+    } catch {
+      window.location.href = rawHref;
+      return;
+    }
+    if (!isPjaxEligibleUrl(url)) {
+      window.location.href = url.href;
+      return;
+    }
+    if (pushHistory && url.href === window.location.href) return;
+
+    navAbort?.abort();
+    const controller = new AbortController();
+    navAbort = controller;
+    startProgress();
+
+    try {
+      const response = await fetch(url.href, {
+        headers: { "X-StrmSync-Partial": "1" },
+        credentials: "same-origin",
+        signal: controller.signal,
+      });
+      const contentType = response.headers.get("content-type") || "";
+      const finalUrl = new URL(response.url || url.href, window.location.href);
+      if (!response.ok || !contentType.includes("text/html") || !isPjaxEligibleUrl(finalUrl)) {
+        window.location.href = finalUrl.href;
         return;
       }
-      try {
-        const response = await fetch("/api/directories/validate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ scope: "destination", path }),
-        });
-        const result = await response.json();
-        if (id !== validationId || destination.value !== path) return;
-        const labels = { existing: "目录已存在", creatable: "可在确认后创建", invalid: "路径无效" };
-        destinationStatus.dataset.status = result.status || "invalid";
-        destinationStatus.textContent = result.status === "invalid" && result.reason
-          ? `路径无效：${result.reason}`
-          : (labels[result.status] || "无法验证路径，请重试。");
-        createDestinationField?.classList.toggle("is-optional", result.status === "existing");
-      } catch {
-        if (id !== validationId || destination.value !== path) return;
-        destinationStatus.dataset.status = "invalid";
-        destinationStatus.textContent = "暂时无法验证。修改路径或移开焦点后重试。";
+      const html = await response.text();
+      if (controller.signal.aborted) return;
+      const newDoc = new DOMParser().parseFromString(html, "text/html");
+      const newMain = newDoc.querySelector("main");
+      const currentMain = document.querySelector("main");
+      if (!newMain || !currentMain) {
+        window.location.href = finalUrl.href;
+        return;
+      }
+
+      cleanupPage();
+      document.title = newDoc.title || document.title;
+      const sidebarPreserved = syncSidebarFromDoc(newDoc);
+      currentMain.innerHTML = newMain.innerHTML;
+      if (pushHistory) {
+        history.pushState({ pjax: true }, "", finalUrl.pathname + finalUrl.search + finalUrl.hash);
+      }
+      initPage({ skipSidebar: sidebarPreserved });
+      if (scrollTop) window.scrollTo(0, 0);
+    } catch (error) {
+      if (error?.name === "AbortError") return;
+      window.location.href = url.href;
+    } finally {
+      if (navAbort === controller) {
+        navAbort = null;
+        finishProgress();
       }
     }
-    destination.addEventListener("input", () => {
-      clearTimeout(validationTimer);
-      validationTimer = setTimeout(validateDestination, 250);
-    });
-    destination.addEventListener("change", validateDestination);
-    destination.addEventListener("blur", validateDestination);
-    if (destination.value) validateDestination();
+  }
+
+  function patchDashboard(newDoc) {
+    const main = document.querySelector("main");
+    if (!main) return false;
+    const newSummary = newDoc.querySelector(".overview-summary");
+    const curSummary = main.querySelector(".overview-summary");
+    const newGrid = newDoc.querySelector("#task-grid");
+    const curGrid = main.querySelector("#task-grid");
+    const newTbody = newDoc.querySelector("#task-table-wrap tbody");
+    const curTbody = main.querySelector("#task-table-wrap tbody");
+    if (!newGrid || !curGrid) return false;
+    if (curSummary && newSummary) curSummary.innerHTML = newSummary.innerHTML;
+    curGrid.innerHTML = newGrid.innerHTML;
+    if (curTbody && newTbody) curTbody.innerHTML = newTbody.innerHTML;
+    formatLocalTimes(main);
+    dashboardController?.refresh();
+    return true;
+  }
+
+  function patchTaskDetail(newDoc) {
+    const main = document.querySelector("main");
+    if (!main) return false;
+    const newControls = newDoc.querySelector(".controls");
+    const curControls = main.querySelector(".controls");
+    const newCols = newDoc.querySelector(".detail-columns");
+    const curCols = main.querySelector(".detail-columns");
+    if (!newControls || !curControls || !newCols || !curCols) return false;
+
+    const openLogs = new Set([...main.querySelectorAll("#run-history [data-log-key][open]")]
+      .map((item) => item.dataset.logKey));
+    const openTargets = new Set([...main.querySelectorAll("#managed-targets [data-target-key][open]")]
+      .map((item) => item.dataset.targetKey));
+
+    const newBadge = newDoc.querySelector("#task-state-badge");
+    const curBadge = main.querySelector("#task-state-badge");
+    if (curBadge && newBadge) curBadge.replaceWith(document.importNode(newBadge, true));
+
+    curControls.innerHTML = newControls.innerHTML;
+    curCols.innerHTML = newCols.innerHTML;
+
+    const newTargets = newDoc.querySelector("#managed-targets");
+    const curTargets = main.querySelector("#managed-targets");
+    if (curTargets && newTargets) {
+      curTargets.innerHTML = newTargets.innerHTML;
+      curTargets.querySelectorAll("[data-target-key]").forEach((item) => {
+        item.open = openTargets.has(item.dataset.targetKey);
+      });
+    }
+
+    const newHistory = newDoc.querySelector("#run-history");
+    const curHistory = main.querySelector("#run-history");
+    if (curHistory && newHistory) {
+      curHistory.innerHTML = newHistory.innerHTML;
+      curHistory.querySelectorAll("[data-log-key]").forEach((item) => {
+        item.open = openLogs.has(item.dataset.logKey);
+      });
+    }
+
+    syncSidebarFromDoc(newDoc);
+    formatLocalTimes(main);
+    return true;
+  }
+
+  async function handleAsyncAction(form, submitter) {
+    if (form.dataset.asyncBusy === "true") return;
+    form.dataset.asyncBusy = "true";
+    const originalHtml = submitter ? submitter.innerHTML : "";
+    if (submitter) {
+      submitter.disabled = true;
+      submitter.textContent = form.dataset.busy || "处理中…";
+    }
+    try {
+      const response = await fetch(form.action, {
+        method: "POST",
+        body: new FormData(form),
+        headers: { "X-StrmSync-Partial": "1" },
+        credentials: "same-origin",
+      });
+      const contentType = response.headers.get("content-type") || "";
+      const finalUrl = new URL(response.url || window.location.href, window.location.href);
+      if (!response.ok || !contentType.includes("text/html") || !isPjaxEligibleUrl(finalUrl)) {
+        window.location.href = finalUrl.href;
+        return;
+      }
+      const html = await response.text();
+      const newDoc = new DOMParser().parseFromString(html, "text/html");
+      const notice = extractNotice(newDoc);
+      const mode = form.dataset.asyncAction;
+      let patched = false;
+      if (mode === "dashboard") patched = patchDashboard(newDoc);
+      else if (mode === "detail") patched = patchTaskDetail(newDoc);
+
+      if (!patched) {
+        const newMain = newDoc.querySelector("main");
+        const curMain = document.querySelector("main");
+        if (newMain && curMain) {
+          cleanupPage();
+          document.title = newDoc.title || document.title;
+          const sidebarPreserved = syncSidebarFromDoc(newDoc);
+          curMain.innerHTML = newMain.innerHTML;
+          initPage({ skipSidebar: sidebarPreserved });
+        }
+      }
+      if (notice) showToast(notice.text, notice.tone);
+    } catch {
+      if (submitter) {
+        submitter.disabled = false;
+        submitter.innerHTML = originalHtml;
+      }
+      showToast("操作失败，请检查网络连接后重试。", "danger");
+    } finally {
+      delete form.dataset.asyncBusy;
+    }
   }
 
   const confirmDialog = document.querySelector("#confirm-dialog");
@@ -1589,25 +1939,42 @@
     });
   }
 
-  document.querySelectorAll("form[data-confirm]").forEach((form) => {
-    form.addEventListener("submit", (event) => {
-      if (form.dataset.confirmedOnce === "true") {
-        delete form.dataset.confirmedOnce;
+  document.addEventListener("click", (event) => {
+    const noticeClose = event.target?.closest?.("[data-notice] .notice-close");
+    if (noticeClose) {
+      noticeClose.closest("[data-notice]")?.remove();
+      return;
+    }
+
+    const link = event.target?.closest?.("a[href]");
+    if (link) {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        link.hasAttribute("download") ||
+        link.hasAttribute("data-no-pjax") ||
+        (link.target && link.target !== "_self")
+      ) {
         return;
       }
-      if (confirmDialog && confirmMessage) {
-        event.preventDefault();
-        pendingForm = form;
-        confirmMessage.textContent = form.dataset.confirm || "确认执行此操作？";
-        confirmDialog.showModal();
-      } else if (!window.confirm(form.dataset.confirm)) {
-        event.preventDefault();
+      let targetUrl;
+      try {
+        targetUrl = new URL(link.href, window.location.href);
+      } catch {
+        return;
       }
-    });
-  });
+      if (!isPjaxEligibleUrl(targetUrl)) return;
+      event.preventDefault();
+      navigateTo(targetUrl.href);
+      return;
+    }
 
-  document.querySelectorAll("[data-card-href]").forEach((card) => {
-    card.addEventListener("click", (event) => {
+    const card = event.target?.closest?.("[data-card-href]");
+    if (card) {
       if (event.target.closest("a, button, form, input, select, summary")) return;
       if (window.getSelection()?.toString()) return;
       const href = card.dataset.cardHref;
@@ -1615,19 +1982,58 @@
       if (event.metaKey || event.ctrlKey || event.shiftKey) {
         window.open(href, "_blank", "noopener");
       } else {
-        window.location.href = href;
+        navigateTo(href);
       }
-    });
+    }
   });
 
-  document.querySelectorAll("form[data-busy]").forEach((form) => {
-    form.addEventListener("submit", (event) => {
-      if (event.defaultPrevented) return;
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+
+    if (form.matches("form[data-confirm]")) {
+      if (form.dataset.confirmedOnce === "true") {
+        delete form.dataset.confirmedOnce;
+      } else if (confirmDialog && confirmMessage) {
+        event.preventDefault();
+        pendingForm = form;
+        confirmMessage.textContent = form.dataset.confirm || "确认执行此操作？";
+        confirmDialog.showModal();
+        return;
+      } else if (!window.confirm(form.dataset.confirm)) {
+        event.preventDefault();
+        return;
+      }
+    }
+
+    if (event.defaultPrevented) return;
+
+    if (form.matches("form[data-async-action]")) {
+      event.preventDefault();
+      const submitter = event.submitter || form.querySelector('button[type="submit"]');
+      handleAsyncAction(form, submitter);
+      return;
+    }
+
+    if (form.matches("form[data-busy]")) {
       const submitter = event.submitter || form.querySelector('button[type="submit"]');
       if (submitter && !submitter.disabled) {
         submitter.disabled = true;
         submitter.textContent = form.dataset.busy || "处理中…";
       }
-    });
+    }
   });
+
+  window.addEventListener("popstate", () => {
+    const currentUrl = new URL(window.location.href);
+    if (isPjaxEligibleUrl(currentUrl)) {
+      navigateTo(currentUrl.href, { pushHistory: false, scrollTop: false });
+    } else {
+      window.location.reload();
+    }
+  });
+
+  window.addEventListener("beforeunload", cleanupPage);
+
+  initPage();
 })();

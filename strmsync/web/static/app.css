@@ -199,6 +199,75 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monos
 }
 .health.offline .health-dot { background: var(--danger); box-shadow: none; }
 
+/* PJAX Top Progress & Toasts */
+.pjax-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 2px;
+  z-index: 200;
+  background: var(--text);
+  opacity: 0;
+  pointer-events: none;
+  transition: width 0.22s ease, opacity 0.16s ease;
+}
+.pjax-progress.loading { width: 72%; opacity: 0.72; }
+.pjax-progress.finishing { width: 100%; opacity: 0; transition: width 0.14s ease, opacity 0.2s ease 0.08s; }
+
+.toast-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+  max-width: min(360px, calc(100vw - 24px));
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-left-width: 3px;
+  box-shadow: light-dark(0 10px 28px rgba(9, 9, 11, 0.12), 0 12px 30px rgba(0, 0, 0, 0.52));
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  animation: toast-in 0.16s ease-out;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+.toast.toast-success { border-left-color: var(--ok-dot); }
+.toast.toast-info { border-left-color: var(--muted); }
+.toast.toast-danger { border-left-color: var(--danger); }
+.toast.leaving { opacity: 0; transform: translateY(4px); }
+.toast-close {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.toast-close:hover:not(:disabled) { color: var(--text); background: var(--surface-2); border-color: transparent; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 /* Notices */
 .notice {
   display: flex;
@@ -1737,6 +1806,13 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
   .dialog-actions button { flex: 1; height: 40px; }
 
   /* Login & Account Pages */
+  .toast-stack {
+    left: 12px;
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    align-items: stretch;
+    max-width: none;
+  }
   .login-body { min-height: 100dvh; }
   .login-topbar { padding: 12px 14px; }
   .login-shell { padding: min(8vh, 44px) 14px 36px; align-content: start; }

@@ -13,21 +13,21 @@
   </div>
 </div>
 <div class="controls">
-  <form method="post" action="/tasks/{{ overview.task.id }}/scan" data-busy="扫描中…">
+  <form method="post" action="/tasks/{{ overview.task.id }}/scan" data-async-action="detail" data-busy="扫描中…">
     <button class="primary-action" type="submit">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
       <span>立即扫描</span>
     </button>
   </form>
   {% if overview.schedule and overview.schedule.enabled %}
-  <form method="post" action="/tasks/{{ overview.task.id }}/schedule/pause" data-busy="暂停中…">
+  <form method="post" action="/tasks/{{ overview.task.id }}/schedule/pause" data-async-action="detail" data-busy="暂停中…">
     <button type="submit">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
       <span>暂停调度</span>
     </button>
   </form>
   {% else %}
-  <form id="schedule-start-form" method="post" action="/tasks/{{ overview.task.id }}/schedule/start" data-busy="启动中…">
+  <form id="schedule-start-form" method="post" action="/tasks/{{ overview.task.id }}/schedule/start" data-async-action="detail" data-busy="启动中…">
     <button type="submit">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
       <span>启动调度</span>
@@ -79,7 +79,7 @@
     </dl>
     <div class="schedule-control">
       {% if overview.schedule and overview.schedule.enabled %}
-      <form method="post" action="/tasks/{{ overview.task.id }}/schedule/start" data-busy="更新中…" class="schedule-start-form">
+      <form method="post" action="/tasks/{{ overview.task.id }}/schedule/start" data-async-action="detail" data-busy="更新中…" class="schedule-start-form">
         <label class="interval-field">调整间隔（秒） <input name="interval_seconds" type="number" min="1" value="{{ overview.schedule.interval_seconds }}"></label>
         <button type="submit">应用间隔</button>
       </form>
