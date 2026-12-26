@@ -480,5 +480,38 @@ def test_pjax_navigation_and_async_actions_avoid_full_page_reload(
         expect(page).to_have_url(f"{url}/tasks/{first_id}")
         expect(page.locator("h1")).to_have_text("无刷新任务-S01")
         assert page.evaluate("window.__noReloadToken") == "alive"
+
+        # Desktop sidebar stays fixed below topbar and scrolls independently of detail content
+        page.set_viewport_size({"width": 1280, "height": 520})
+        for idx in range(3, 18):
+            create_via_api(f"无刷新任务-S{idx:02d}")
+        page.goto(f"{url}/tasks/{first_id}")
+        before_sidebar = page.locator("aside.sidebar").bounding_box()
+        assert before_sidebar is not None
+        assert abs(before_sidebar["y"] - 54) <= 2
+
+        scrolled_window = page.evaluate(
+            "() => { window.scrollTo(0, 320); return window.scrollY; }"
+        )
+        assert scrolled_window > 0
+        after_sidebar = page.locator("aside.sidebar").bounding_box()
+        assert after_sidebar is not None
+        assert abs(after_sidebar["y"] - 54) <= 2
+
+        sidebar_scroll = page.evaluate(
+            """() => {
+                const list = document.querySelector('.sidebar-list');
+                list.scrollTop = 180;
+                return {
+                    scrollTop: list.scrollTop,
+                    scrollHeight: list.scrollHeight,
+                    clientHeight: list.clientHeight,
+                    windowY: window.scrollY,
+                };
+            }"""
+        )
+        assert sidebar_scroll["scrollHeight"] > sidebar_scroll["clientHeight"]
+        assert sidebar_scroll["scrollTop"] > 0
+        assert sidebar_scroll["windowY"] == scrolled_window
     finally:
         page.close()

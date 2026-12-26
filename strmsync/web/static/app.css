@@ -294,22 +294,42 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monos
 main { width: min(1120px, 100%); min-width: 0; padding: 26px clamp(16px, 4vw, 36px) 44px; }
 
 .sidebar {
-  padding: 16px 10px;
+  position: sticky;
+  top: 54px;
+  height: calc(100vh - 54px);
+  height: calc(100dvh - 54px);
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 16px 0 0;
   background: var(--surface);
   border-right: 1px solid var(--line);
   min-width: 0;
 }
 .sidebar-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin: 0 10px 6px;
   padding: 4px 10px 10px;
-  margin-bottom: 6px;
   border-bottom: 1px solid var(--line);
 }
 .sidebar-title { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
 .sidebar-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--surface-2); border: 1px solid var(--line); padding: 1px 7px; border-radius: 99px; }
-.sidebar-list { display: flex; flex-direction: column; gap: 2px; }
+.sidebar-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 10px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 32%, transparent) transparent;
+}
 .sidebar-task {
   position: relative;
   display: flex;
@@ -1487,15 +1507,29 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
 
   .shell { min-height: calc(100dvh - 50px); grid-template-columns: 1fr; }
   .shell.shell-with-sidebar { grid-template-columns: 1fr; }
-  .sidebar { padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .sidebar {
+    position: static;
+    top: auto;
+    height: auto;
+    align-self: stretch;
+    display: block;
+    overflow: visible;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
   .sidebar-header { display: none; }
   .sidebar-list {
+    flex: none;
+    min-height: auto;
     flex-direction: row;
     gap: 6px;
     overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    padding-bottom: 2px;
+    padding: 0 0 2px;
   }
   .sidebar-list::-webkit-scrollbar { display: none; }
   .sidebar-task {

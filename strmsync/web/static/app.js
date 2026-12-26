@@ -222,15 +222,26 @@
     const activeSidebarTask = sidebarList?.querySelector(".sidebar-task.active");
     if (!sidebarList || !activeSidebarTask) return;
     const scrollNow = () => {
-      if (sidebarList.scrollWidth <= sidebarList.clientWidth) return;
       const listRect = sidebarList.getBoundingClientRect();
       const itemRect = activeSidebarTask.getBoundingClientRect();
-      const delta = (itemRect.left - listRect.left) - (listRect.width - itemRect.width) / 2;
-      const targetLeft = Math.max(0, sidebarList.scrollLeft + delta);
-      if (smooth && typeof sidebarList.scrollTo === "function") {
-        sidebarList.scrollTo({ left: targetLeft, behavior: "smooth" });
-      } else {
-        sidebarList.scrollLeft = targetLeft;
+      if (sidebarList.scrollWidth > sidebarList.clientWidth + 1) {
+        const delta = (itemRect.left - listRect.left) - (listRect.width - itemRect.width) / 2;
+        const targetLeft = Math.max(0, sidebarList.scrollLeft + delta);
+        if (smooth && typeof sidebarList.scrollTo === "function") {
+          sidebarList.scrollTo({ left: targetLeft, behavior: "smooth" });
+        } else {
+          sidebarList.scrollLeft = targetLeft;
+        }
+      } else if (sidebarList.scrollHeight > sidebarList.clientHeight + 1) {
+        const outOfView = itemRect.top < listRect.top + 8 || itemRect.bottom > listRect.bottom - 8;
+        if (!outOfView) return;
+        const delta = (itemRect.top - listRect.top) - (listRect.height - itemRect.height) / 2;
+        const targetTop = Math.max(0, sidebarList.scrollTop + delta);
+        if (smooth && typeof sidebarList.scrollTo === "function") {
+          sidebarList.scrollTo({ top: targetTop, behavior: "smooth" });
+        } else {
+          sidebarList.scrollTop = targetTop;
+        }
       }
     };
     scrollNow();
