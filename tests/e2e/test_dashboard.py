@@ -513,5 +513,33 @@ def test_pjax_navigation_and_async_actions_avoid_full_page_reload(
         assert sidebar_scroll["scrollHeight"] > sidebar_scroll["clientHeight"]
         assert sidebar_scroll["scrollTop"] > 0
         assert sidebar_scroll["windowY"] == scrolled_window
+
+        # Touch mobile devices do not trigger sticky hover styles on task cards
+        touch_context = browser.new_context(
+            viewport={"width": 390, "height": 850},
+            is_mobile=True,
+            has_touch=True,
+        )
+        touch_page = touch_context.new_page()
+        try:
+            touch_page.goto(url)
+            assert (
+                touch_page.evaluate(
+                    "() => window.matchMedia('(hover: hover) and (pointer: fine)').matches"
+                )
+                is False
+            )
+            card_style_js = (
+                "el => ({ border: getComputedStyle(el).borderTopColor,"
+                " shadow: getComputedStyle(el).boxShadow })"
+            )
+            touch_card = touch_page.locator("[data-task-card]").first
+            before_style = touch_card.evaluate(card_style_js)
+            touch_card.hover()
+            after_style = touch_card.evaluate(card_style_js)
+            assert after_style == before_style
+        finally:
+            touch_page.close()
+            touch_context.close()
     finally:
         page.close()
