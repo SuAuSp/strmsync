@@ -37,7 +37,12 @@ from strmsync.application.exceptions import (
     TaskPreparationError,
     UnsafeTaskUpdateError,
 )
-from strmsync.application.models import TaskDraft, TaskPreparation
+from strmsync.application.models import (
+    StoredActionLog,
+    StoredSyncRun,
+    TaskDraft,
+    TaskPreparation,
+)
 from strmsync.application.target_checks import (
     DEFAULT_COMPANION_SUFFIXES,
     ExistingTargetState,
@@ -95,6 +100,7 @@ ACTION_TYPE_LABELS: dict[str, str] = {
 }
 
 ACTION_STATUS_LABELS: dict[str, str] = {
+    "executed": "成功",
     "succeeded": "成功",
     "failed": "失败",
     "dry_run": "演练",
@@ -133,10 +139,220 @@ def _lookup_filter(mapping: dict[str, str], default: str | None = None) -> Calla
     return lookup
 
 
+def _classify_action_log(action: StoredActionLog) -> dict[str, str]:
+    action_type = action.action_type
+    status = action.status
+    message = action.message or ""
+    status_label = ACTION_STATUS_LABELS.get(status, status)
+
+    if action_type == "CreateTarget":
+        if status == "skipped" and "already contains the planned content" in message:
+            return {
+                "kind": "adopt",
+                "label": "接管",
+                "tone": "info",
+                "status_label": status_label,
+                "message": "目标已存在且内容一致，已跳过写入并纳入托管",
+            }
+        if status == "executed" and message.startswith("overwrote "):
+            return {
+                "kind": "overwrite",
+                "label": "覆盖更新",
+                "tone": "warning",
+                "status_label": status_label,
+                "message": "目标已存在且内容不同，已原子替换并纳入托管",
+            }
+        if status == "failed" and "already exists with different content" in message:
+            return {
+                "kind": "refused",
+                "label": "拒绝覆盖",
+                "tone": "danger",
+                "status_label": status_label,
+                "message": "目标已存在且内容不同，已拒绝覆盖",
+            }
+        if status == "failed" and "not a regular file" in message:
+            return {
+                "kind": "refused",
+                "label": "拒绝覆盖",
+                "tone": "danger",
+                "status_label": status_label,
+                "message": "目标路径已存在且不是普通文件，已拒绝覆盖",
+            }
+        return {
+            "kind": "create",
+            "label": "创建",
+            "tone": "danger" if status == "failed" else "create",
+            "status_label": status_label,
+            "message": "" if status == "executed" and message.startswith("wrote ") else message,
+        }
+
+    if action_type == "UpdateTarget":
+        return {
+            "kind": "update",
+            "label": "更新",
+            "tone": "danger" if status == "failed" else "info",
+            "status_label": status_label,
+            "message": "" if status == "executed" and message.startswith("wrote ") else message,
+        }
+
+    if action_type == "FallbackTarget":
+        return {
+            "kind": "fallback",
+            "label": "回退",
+            "tone": "danger" if status == "failed" else "warning",
+            "status_label": status_label,
+            "message": (
+                "已回退到次优源版本"
+                if status == "executed" and message.startswith("wrote ")
+                else message
+            ),
+        }
+
+    if action_type == "DeleteTarget":
+        is_companion = (
+            message.startswith("deleted companion ")
+            or message.startswith("would delete companion ")
+            or message.startswith("failed to delete companion ")
+        )
+        if is_companion:
+            detail = (
+                "随同名 STRM 文件删除一并清理"
+                if status == "executed"
+                else message.removeprefix("failed to delete companion ")
+            )
+            return {
+                "kind": "companion",
+                "label": "连带清理",
+                "tone": "danger",
+                "status_label": status_label,
+                "message": detail,
+            }
+        if status == "skipped" and "already absent" in message:
+            detail = "目标文件已不存在"
+        elif status == "failed" and "not a regular file" in message:
+            detail = "目标路径不是普通文件"
+        elif status == "executed" and message.startswith("deleted "):
+            detail = ""
+        else:
+            detail = message
+        return {
+            "kind": "delete",
+            "label": "删除",
+            "tone": "danger",
+            "status_label": status_label,
+            "message": detail,
+        }
+
+    if action_type == "RemoveHistoricalVersion":
+        return {
+            "kind": "history",
+            "label": "移除历史版本",
+            "tone": "muted",
+            "status_label": status_label,
+            "message": (
+                "仅更新历史记录，无文件系统变更"
+                if "history-only action" in message
+                else message
+            ),
+        }
+
+    return {
+        "kind": "other",
+        "label": ACTION_TYPE_LABELS.get(action_type, action_type),
+        "tone": "danger" if status == "failed" else "muted",
+        "status_label": status_label,
+        "message": message,
+    }
+
+
+def _summarize_run_deltas(run: StoredSyncRun) -> list[dict[str, object]]:
+    if not run.actions:
+        return [
+            {
+                "text": f"+{run.summary.create_count} 创建",
+                "active": bool(run.summary.create_count),
+                "tone": "create",
+            },
+            {
+                "text": f"~{run.summary.update_count} 更新",
+                "active": bool(run.summary.update_count),
+                "tone": "update",
+            },
+            {
+                "text": f"-{run.summary.delete_count} 删除",
+                "active": bool(run.summary.delete_count),
+                "tone": "delete",
+            },
+        ]
+
+    counts: dict[str, int] = {
+        "create": 0,
+        "adopt": 0,
+        "overwrite": 0,
+        "refused": 0,
+        "update": 0,
+        "fallback": 0,
+        "delete": 0,
+        "companion": 0,
+        "history": 0,
+    }
+    for action in run.actions:
+        kind = _classify_action_log(action)["kind"]
+        if kind in counts:
+            counts[kind] += 1
+
+    has_special = any(
+        counts[key]
+        for key in ("adopt", "overwrite", "refused", "fallback", "companion", "history")
+    )
+    if not has_special:
+        return [
+            {
+                "text": f"+{counts['create']} 创建",
+                "active": bool(counts["create"]),
+                "tone": "create",
+            },
+            {
+                "text": f"~{counts['update']} 更新",
+                "active": bool(counts["update"]),
+                "tone": "update",
+            },
+            {
+                "text": f"-{counts['delete']} 删除",
+                "active": bool(counts["delete"]),
+                "tone": "delete",
+            },
+        ]
+
+    specs = (
+        ("create", "+", "创建", "create"),
+        ("adopt", "", "接管", "update"),
+        ("overwrite", "~", "覆盖更新", "warning"),
+        ("refused", "", "拒绝覆盖", "delete"),
+        ("update", "~", "更新", "update"),
+        ("fallback", "", "回退", "warning"),
+        ("delete", "-", "删除", "delete"),
+        ("companion", "-", "连带清理", "delete"),
+        ("history", "", "移除历史", "muted"),
+    )
+    chips: list[dict[str, object]] = [
+        {"text": f"{prefix}{counts[key]} {label}", "active": True, "tone": tone}
+        for key, prefix, label, tone in specs
+        if counts[key]
+    ]
+    return chips or [
+        {"text": "+0 创建", "active": False, "tone": "create"},
+        {"text": "~0 更新", "active": False, "tone": "update"},
+        {"text": "-0 删除", "active": False, "tone": "delete"},
+    ]
+
+
 templates.env.filters["run_status_label"] = _lookup_filter(RUN_STATUS_LABELS)
 templates.env.filters["run_status_tone"] = _lookup_filter(RUN_STATUS_TONES, "paused")
 templates.env.filters["action_type_label"] = _lookup_filter(ACTION_TYPE_LABELS)
 templates.env.filters["action_status_label"] = _lookup_filter(ACTION_STATUS_LABELS)
+templates.env.filters["action_log_view"] = _classify_action_log
+templates.env.filters["run_delta_chips"] = _summarize_run_deltas
 templates.env.filters["reason_label"] = _lookup_filter(REASON_LABELS)
 templates.env.filters["iso_utc"] = _iso_utc
 

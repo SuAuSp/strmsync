@@ -48,8 +48,24 @@
   <section class="panel detail-card">
     <h2>任务配置</h2>
     <dl class="details">
-      <div><dt>源目录</dt><dd><code>{{ overview.task.config.source_root }}</code></dd></div>
-      <div><dt>目标目录</dt><dd><code>{{ overview.task.config.destination_root }}</code></dd></div>
+      <div>
+        <dt>源目录</dt>
+        <dd class="copyable-path">
+          <code>{{ overview.task.config.source_root }}</code>
+          <button type="button" class="copy-path-btn" data-copy-text="{{ overview.task.config.source_root }}" data-copy-label="源目录" title="复制源目录路径" aria-label="复制源目录路径">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </button>
+        </dd>
+      </div>
+      <div>
+        <dt>目标目录</dt>
+        <dd class="copyable-path">
+          <code>{{ overview.task.config.destination_root }}</code>
+          <button type="button" class="copy-path-btn" data-copy-text="{{ overview.task.config.destination_root }}" data-copy-label="目标目录" title="复制目标目录路径" aria-label="复制目标目录路径">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </button>
+        </dd>
+      </div>
       <div><dt>集数范围</dt><dd>{{ overview.task.config.first_episode }} ～ {{ overview.task.config.last_episode if overview.task.config.last_episode is not none else '不限' }}</dd></div>
       <div><dt>规则与映射</dt><dd>{{ overview.task.config.rules|length }} 条规则（{{ versions|length }} 个版本）{% if overview.task.config.path_mappings %} · {{ overview.task.config.path_mappings|length }} 条路径映射{% endif %}</dd></div>
       <div><dt>已有同名文件</dt><dd>{% if overview.task.overwrite_existing %}允许覆盖更新{% else %}拒绝覆盖（默认）{% endif %}</dd></div>
@@ -93,37 +109,67 @@
 </div>
 <section class="panel detail-rules-panel">
   <details>
-    <summary>查看规则与路径映射明细（{{ versions|length }} 个版本 · {{ overview.task.config.path_mappings|length }} 条路径映射）</summary>
-    <div class="rule-readonly-grid">
-      {% for version in versions %}
-      <div class="rule-readonly-card">
-        <div class="rule-readonly-header">
-          <strong>版本 {{ loop.index }}</strong>
-          <span class="muted">模板 <code>{{ version.destination_template }}</code> · 优先级 <strong>{{ version.priority }}</strong></span>
+    <summary class="rules-summary">
+      <span class="rules-summary-title">规则与路径映射</span>
+      <span class="rules-summary-badges">
+        <span class="meta-pill">{{ versions|length }} 个版本</span>
+        <span class="meta-pill">{{ overview.task.config.path_mappings|length }} 条映射</span>
+      </span>
+    </summary>
+    <div class="rules-detail-body">
+      <div class="rule-readonly-grid">
+        {% for version in versions %}
+        <div class="rule-readonly-card">
+          <div class="rule-readonly-header">
+            <span class="version-badge">版本 {{ loop.index }}</span>
+            <span class="rule-readonly-meta">
+              <span class="meta-pill">模板 <code>{{ version.destination_template }}</code></span>
+              <span class="meta-pill">优先级 <strong>{{ version.priority }}</strong></span>
+            </span>
+          </div>
+          <ul class="rule-readonly-list">
+            {% for rule in version.rules %}
+            <li class="rule-readonly-row">
+              <span class="rule-kind-badge {{ 'kind-strm' if rule.output_kind.value == 'strm' else 'kind-copy' }}">{{ 'STRM' if rule.output_kind.value == 'strm' else '复制' }}</span>
+              <code class="rule-pattern-pill">{{ rule.source_pattern }}</code>
+              <span class="rule-row-meta">
+                <span class="meta-pill"><code>{{ rule.target_suffix }}</code></span>
+                {% if rule.episode_offset %}<span class="meta-pill">偏移 {{ '%+d'|format(rule.episode_offset) }}</span>{% endif %}
+              </span>
+            </li>
+            {% endfor %}
+          </ul>
         </div>
-        <ul class="action-list">
-          {% for rule in version.rules %}
-          <li>
-            <span class="action-tag">{{ 'STRM' if rule.output_kind.value == 'strm' else '复制' }}</span>
-            <code>{{ rule.source_pattern }}</code> → 后缀 <code>{{ rule.target_suffix }}</code>{% if rule.episode_offset %} · 偏移 {{ rule.episode_offset }}{% endif %}
+        {% endfor %}
+      </div>
+      {% if overview.task.config.path_mappings %}
+      <div class="mapping-readonly-section">
+        <div class="readonly-subhead">路径映射</div>
+        <ul class="mapping-readonly-list">
+          {% for mapping in overview.task.config.path_mappings %}
+          <li class="mapping-readonly-item">
+            <div class="mapping-endpoint">
+              <span class="mapping-endpoint-label">服务器源前缀</span>
+              <code>{{ mapping.source_prefix }}</code>
+            </div>
+            <span class="mapping-arrow" aria-hidden="true">→</span>
+            <div class="mapping-endpoint">
+              <span class="mapping-endpoint-label">媒体库前缀</span>
+              <code>{{ mapping.media_prefix }}</code>
+            </div>
           </li>
           {% endfor %}
         </ul>
       </div>
-      {% endfor %}
+      {% endif %}
     </div>
-    {% if overview.task.config.path_mappings %}
-    <h3>路径映射</h3>
-    <ul class="action-list">
-      {% for mapping in overview.task.config.path_mappings %}
-      <li><code>{{ mapping.source_prefix }}</code> → <code>{{ mapping.media_prefix }}</code></li>
-      {% endfor %}
-    </ul>
-    {% endif %}
   </details>
 </section>
 <section class="panel">
-  <h2>已管理剧集与源版本</h2>
+  <div class="section-heading targets-heading">
+    <h2>已管理剧集与源版本</h2>
+    <button type="button" id="toggle-all-targets" class="compact-button targets-toggle-btn"{% if not overview.managed_targets %} hidden{% endif %}>全部收起</button>
+  </div>
   <div id="managed-targets">{% with managed_targets=overview.managed_targets %}{% include "managed_targets.html" %}{% endwith %}</div>
 </section>
 <section class="panel">

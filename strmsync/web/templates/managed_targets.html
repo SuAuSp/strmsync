@@ -1,17 +1,20 @@
 {% if managed_targets %}
 <div class="target-list">
   {% for target in managed_targets %}
-  <details data-target-key="ep-{{ target.episode }}-{{ loop.index0 }}">
+  <details open data-target-key="ep-{{ target.episode }}-{{ loop.index0 }}">
     <summary class="target-summary">
       <span class="ep-badge">第 {{ target.episode }} 集</span>
       <code class="target-path">{{ target.target_relative_path }}</code>
       <span class="target-ver-count">{{ target.versions|length }} 个版本</span>
     </summary>
-    <ol class="target-versions">
+    <ul class="target-versions">
       {% for version in target.versions %}
-      <li><code>{{ version.source_relative_path }}</code>{% if version.source_relative_path == target.active_source %} <span class="state running">当前</span>{% endif %}</li>
+      <li class="target-version-item{% if version.source_relative_path == target.active_source %} is-active{% endif %}">
+        <code class="target-version-path">{{ version.source_relative_path }}</code>
+        {% if version.source_relative_path == target.active_source %}<span class="state running">当前</span>{% endif %}
+      </li>
       {% endfor %}
-    </ol>
+    </ul>
   </details>
   {% endfor %}
 </div>

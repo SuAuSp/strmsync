@@ -453,7 +453,10 @@ async def test_step_validation_notices_and_locked_roots_in_edit_flow(
     assert scanned.status_code == 303
     detail = await client.get(f"/tasks/{task_id}")
     assert "扫描已完成" in detail.text
-    assert "查看规则与路径映射明细" in detail.text
+    assert "规则与路径映射" in detail.text
+    assert "1 个版本" in detail.text
+    assert "1 条映射" in detail.text
+    assert 'data-copy-label="源目录"' in detail.text
     assert "成功" in detail.text
 
     detail_reload = await client.get(f"/tasks/{task_id}")
@@ -698,3 +701,51 @@ async def test_companion_cleanup_option_previews_deletes_and_logs_companions(
     logs = (await client.get(f"/api/tasks/{task_id}/logs")).json()
     logged_targets = {action["target_relative_path"] for action in logs[0]["actions"]}
     assert {strm_file.name, nfo_file.name, thumb_file.name} <= logged_targets
+
+    detail_after_delete = await client.get(f"/tasks/{task_id}")
+    assert "-2 连带清理" in detail_after_delete.text
+    assert '<span class="action-tag action-tag-danger">连带清理</span>' in detail_after_delete.text
+    assert "随同名 STRM 文件删除一并清理" in detail_after_delete.text
+    assert ">executed<" not in detail_after_delete.text
+
+
+@pytest.mark.anyio
+async def test_action_logs_match_dry_run_semantics_for_adopt_overwrite_and_refused(
+    api: tuple[httpx.AsyncClient, Path, Path, Path],
+) -> None:
+    client, source, destination, _ = api
+    (source / "Show [01].mp4").write_bytes(b"ep1")
+    (source / "Show [02].mp4").write_bytes(b"ep2")
+    (destination / "S01E01.strm").write_text("/videos/source/Show [01].mp4\n", encoding="utf-8")
+    (destination / "S01E02.strm").write_text("/old/path/Show [02].mp4\n", encoding="utf-8")
+
+    # First scan with overwrite_existing=False: S01E01 adopted, S01E02 refused
+    task = await create_task(client, source, destination)
+    task_id = task["id"]
+    first_scan = await client.post(f"/api/tasks/{task_id}/scan")
+    assert first_scan.status_code == 200
+    assert first_scan.json()["status"] == "failed"
+
+    detail_refused = await client.get(f"/tasks/{task_id}")
+    assert "1 接管" in detail_refused.text
+    assert "1 拒绝覆盖" in detail_refused.text
+    assert '<span class="action-tag action-tag-info">接管</span>' in detail_refused.text
+    assert '<span class="action-tag action-tag-danger">拒绝覆盖</span>' in detail_refused.text
+    assert "目标已存在且内容一致，已跳过写入并纳入托管" in detail_refused.text
+    assert "目标已存在且内容不同，已拒绝覆盖" in detail_refused.text
+
+    # Enable overwrite_existing=True and scan again: S01E01 adopted, S01E02 overwritten
+    updated = await client.put(
+        f"/api/tasks/{task_id}",
+        json={**task_payload(source, destination, overwrite_existing=True), "confirmed": True},
+    )
+    assert updated.status_code == 200
+    second_scan = await client.post(f"/api/tasks/{task_id}/scan")
+    assert second_scan.status_code == 200
+    assert second_scan.json()["status"] == "succeeded"
+
+    detail_overwritten = await client.get(f"/tasks/{task_id}")
+    assert "~1 覆盖更新" in detail_overwritten.text
+    assert '<span class="action-tag action-tag-warning">覆盖更新</span>' in detail_overwritten.text
+    assert "目标已存在且内容不同，已原子替换并纳入托管" in detail_overwritten.text
+    assert ">executed<" not in detail_overwritten.text

@@ -468,6 +468,18 @@ def test_pjax_navigation_and_async_actions_avoid_full_page_reload(
         expect(page.locator("#managed-target-count")).to_have_text("1")
         assert page.evaluate("window.__noReloadToken") == "alive"
 
+        # Managed targets expand by default and toggle-all button collapses/expands them
+        target_details = page.locator("#managed-targets details[data-target-key]").first
+        expect(target_details).to_have_attribute("open", "")
+        toggle_targets = page.locator("#toggle-all-targets")
+        expect(toggle_targets).to_have_text("全部收起")
+        toggle_targets.click()
+        expect(target_details).not_to_have_attribute("open", "")
+        expect(toggle_targets).to_have_text("全部展开")
+        toggle_targets.click()
+        expect(target_details).to_have_attribute("open", "")
+        expect(toggle_targets).to_have_text("全部收起")
+
         # Switch task via sidebar without reload or replacing sidebar DOM
         page.locator(f'.sidebar-task[href="/tasks/{second_id}"]').click()
         expect(page).to_have_url(f"{url}/tasks/{second_id}")
@@ -538,6 +550,26 @@ def test_pjax_navigation_and_async_actions_avoid_full_page_reload(
             touch_card.hover()
             after_style = touch_card.evaluate(card_style_js)
             assert after_style == before_style
+
+            # Mobile directory picker keeps fixed spacing and left-aligns wrapped names
+            long_dir = source.parent / (
+                "SuperLongDirectoryNameWithoutSpaces-2026-Season01-VeryLongTitle-1080p"
+            )
+            long_dir.mkdir(exist_ok=True)
+            touch_page.goto(f"{url}/tasks/new")
+            touch_page.get_by_role("button", name="选择目录", exact=True).click()
+            dialog = touch_page.get_by_role("dialog")
+            dialog.get_by_role("button", name="downloads").click()
+            dir_buttons = dialog.locator("#directory-list button")
+            expect(dir_buttons).to_have_count(2)
+            first_box = dir_buttons.nth(0).bounding_box()
+            second_box = dir_buttons.nth(1).bounding_box()
+            assert first_box is not None and second_box is not None
+            assert 0 <= second_box["y"] - (first_box["y"] + first_box["height"]) <= 6
+            assert (
+                dir_buttons.nth(1).evaluate("el => getComputedStyle(el).textAlign")
+                == "left"
+            )
         finally:
             touch_page.close()
             touch_context.close()

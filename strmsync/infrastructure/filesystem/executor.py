@@ -337,7 +337,11 @@ class FileSystemExecutor:
                     target.unlink()
                 except OSError as error:
                     executions.append(
-                        ActionExecution(companion_action, ExecutionStatus.FAILED, str(error))
+                        ActionExecution(
+                            companion_action,
+                            ExecutionStatus.FAILED,
+                            f"failed to delete companion {target}: {error}",
+                        )
                     )
                 else:
                     executions.append(

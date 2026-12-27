@@ -1546,6 +1546,38 @@
     };
   }
 
+  function syncTargetsToggleButton() {
+    const button = document.querySelector("#toggle-all-targets");
+    const container = document.querySelector("#managed-targets");
+    if (!button || !container) return;
+    const items = [...container.querySelectorAll("details[data-target-key]")];
+    if (!items.length) {
+      button.hidden = true;
+      return;
+    }
+    button.hidden = false;
+    const anyOpen = items.some((item) => item.open);
+    button.textContent = anyOpen ? "全部收起" : "全部展开";
+    button.setAttribute("aria-expanded", String(anyOpen));
+  }
+
+  function initManagedTargets(signal) {
+    const button = document.querySelector("#toggle-all-targets");
+    const container = document.querySelector("#managed-targets");
+    if (!button || !container) return;
+    syncTargetsToggleButton();
+    button.addEventListener("click", () => {
+      const items = [...container.querySelectorAll("details[data-target-key]")];
+      if (!items.length) return;
+      const shouldOpen = !items.some((item) => item.open);
+      items.forEach((item) => { item.open = shouldOpen; });
+      syncTargetsToggleButton();
+    }, { signal });
+    container.addEventListener("toggle", () => {
+      syncTargetsToggleButton();
+    }, { capture: true, signal });
+  }
+
   function initTaskEvents() {
     const status = document.querySelector("[data-task-events]");
     if (!status || !window.EventSource) return;
@@ -1651,12 +1683,15 @@
     stream.addEventListener("targets", (event) => {
       const targetsContainer = document.querySelector("#managed-targets");
       if (!targetsContainer) return;
-      const openKeys = new Set([...targetsContainer.querySelectorAll("[data-target-key][open]")]
-        .map((item) => item.dataset.targetKey));
+      const closedKeys = new Set(
+        [...targetsContainer.querySelectorAll("details[data-target-key]:not([open])")]
+          .map((item) => item.dataset.targetKey)
+      );
       targetsContainer.innerHTML = JSON.parse(event.data);
-      targetsContainer.querySelectorAll("[data-target-key]").forEach((item) => {
-        item.open = openKeys.has(item.dataset.targetKey);
+      targetsContainer.querySelectorAll("details[data-target-key]").forEach((item) => {
+        item.open = !closedKeys.has(item.dataset.targetKey);
       });
+      syncTargetsToggleButton();
     });
     stream.addEventListener("removed", () => {
       stream.close();
@@ -1680,6 +1715,7 @@
     if (!skipSidebar) initSidebar(false);
     initTaskForm();
     initDashboard(pageAbort.signal);
+    initManagedTargets(pageAbort.signal);
     initTaskEvents();
   }
 
@@ -1837,8 +1873,10 @@
 
     const openLogs = new Set([...main.querySelectorAll("#run-history [data-log-key][open]")]
       .map((item) => item.dataset.logKey));
-    const openTargets = new Set([...main.querySelectorAll("#managed-targets [data-target-key][open]")]
-      .map((item) => item.dataset.targetKey));
+    const closedTargets = new Set(
+      [...main.querySelectorAll("#managed-targets details[data-target-key]:not([open])")]
+        .map((item) => item.dataset.targetKey)
+    );
 
     const newBadge = newDoc.querySelector("#task-state-badge");
     const curBadge = main.querySelector("#task-state-badge");
@@ -1851,9 +1889,10 @@
     const curTargets = main.querySelector("#managed-targets");
     if (curTargets && newTargets) {
       curTargets.innerHTML = newTargets.innerHTML;
-      curTargets.querySelectorAll("[data-target-key]").forEach((item) => {
-        item.open = openTargets.has(item.dataset.targetKey);
+      curTargets.querySelectorAll("details[data-target-key]").forEach((item) => {
+        item.open = !closedTargets.has(item.dataset.targetKey);
       });
+      syncTargetsToggleButton();
     }
 
     const newHistory = newDoc.querySelector("#run-history");
@@ -1950,10 +1989,60 @@
     });
   }
 
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {}
+    }
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    textarea.style.pointerEvents = "none";
+    document.body.append(textarea);
+    textarea.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    } finally {
+      textarea.remove();
+    }
+    return ok;
+  }
+
   document.addEventListener("click", (event) => {
     const noticeClose = event.target?.closest?.("[data-notice] .notice-close");
     if (noticeClose) {
       noticeClose.closest("[data-notice]")?.remove();
+      return;
+    }
+
+    const copyBtn = event.target?.closest?.("[data-copy-text]");
+    if (copyBtn) {
+      const value = copyBtn.getAttribute("data-copy-text") || "";
+      const label = copyBtn.getAttribute("data-copy-label") || "路径";
+      if (!value) return;
+      copyTextToClipboard(value).then((ok) => {
+        if (!ok) {
+          showToast("复制失败，请手动选中复制。", "danger");
+          return;
+        }
+        const originalSvg = copyBtn.dataset.originalSvg || copyBtn.innerHTML;
+        copyBtn.dataset.originalSvg = originalSvg;
+        copyBtn.classList.add("copied");
+        copyBtn.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+        showToast(`已复制${label}路径`, "success");
+        clearTimeout(Number(copyBtn.dataset.copyTimer || 0));
+        copyBtn.dataset.copyTimer = String(setTimeout(() => {
+          copyBtn.classList.remove("copied");
+          copyBtn.innerHTML = originalSvg;
+        }, 1500));
+      });
       return;
     }
 
