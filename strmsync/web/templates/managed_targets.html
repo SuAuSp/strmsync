@@ -9,9 +9,8 @@
     </summary>
     <ul class="target-versions">
       {% for version in target.versions %}
-      <li class="target-version-item{% if version.source_relative_path == target.active_source %} is-active{% endif %}">
+      <li class="target-version-item{% if version.source_relative_path == target.active_source %} is-active{% endif %}"{% if version.source_relative_path == target.active_source %} title="当前生效版本"{% endif %}>
         <code class="target-version-path">{{ version.source_relative_path }}</code>
-        {% if version.source_relative_path == target.active_source %}<span class="state running">当前</span>{% endif %}
       </li>
       {% endfor %}
     </ul>

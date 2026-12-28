@@ -100,6 +100,20 @@ class TaskManager:
             if current_task is not None:
                 self._manual_scans.discard(current_task)
 
+    async def cleanup_now(self, task_id: int) -> SyncOutcome:
+        self._require_open()
+        self._require_task(task_id)
+        current_task = asyncio.current_task()
+        if current_task is not None:
+            self._manual_scans.add(current_task)
+        try:
+            async with self._lock(task_id):
+                self._require_open()
+                return await self._sync_service.cleanup_managed_targets(task_id)
+        finally:
+            if current_task is not None:
+                self._manual_scans.discard(current_task)
+
     async def status(self, task_id: int) -> ManagedScheduleStatus:
         self._require_task(task_id)
         with self._unit_of_work_factory() as unit_of_work:

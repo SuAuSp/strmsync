@@ -124,6 +124,7 @@ class ExecutorPort(Protocol):
         overwrite_existing: bool = False,
         companion_cleanup_suffixes: tuple[str, ...] = (),
         protected_targets: frozenset[str] = frozenset(),
+        allow_missing_source: bool = False,
     ) -> ExecutionResult: ...
 
 

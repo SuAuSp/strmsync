@@ -42,6 +42,9 @@ def test_enabled_schedule_is_restored_by_new_manager(tmp_path: Path) -> None:
                     SyncRunStatus.SUCCEEDED,
                 )
 
+            async def cleanup_managed_targets(self, task_id: int) -> SyncOutcome:
+                return await self.scan_once(task_id)
+
         clock = FakeClock()
         first_waiter = ManualWaiter()
         first = TaskManager(

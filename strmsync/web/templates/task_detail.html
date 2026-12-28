@@ -44,6 +44,19 @@
   </a>
 </div>
 <p id="live-status" class="live-bar" role="status" data-live-state="connecting" data-task-events="/tasks/{{ overview.task.id }}/events"><span class="live-dot" aria-hidden="true"></span><span class="live-text">实时状态连接后将自动更新。</span></p>
+<div id="source-missing-slot">{% if source_missing %}<section class="panel source-missing-banner" role="alert">
+  <div class="source-missing-copy">
+    <h2>源目录当前不存在</h2>
+    {% if overview.managed_target_count %}
+    <p class="muted">未找到源目录（可能已被删除或挂载已离线）。为防止掉挂载误删，程序不会自动清理以下 {{ overview.managed_target_count }} 个已托管文件；若确认该剧已删除，可先预览再手动清理。</p>
+    {% else %}
+    <p class="muted">未找到源目录（可能已被删除或挂载已离线）。当前已无需要清理的托管文件，可等待重新挂载或在页面底部删除此任务。</p>
+    {% endif %}
+  </div>
+  {% if overview.managed_target_count %}
+  <a class="button-link danger-button" href="/tasks/{{ overview.task.id }}/cleanup">预览并清理托管文件</a>
+  {% endif %}
+</section>{% endif %}</div>
 <div class="detail-columns">
   <section class="panel detail-card">
     <h2>任务配置</h2>

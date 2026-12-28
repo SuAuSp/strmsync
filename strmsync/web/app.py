@@ -385,6 +385,30 @@ def create_app(
             plan=plan_response(value.plan), succeeded=value.succeeded,
         )
 
+    @app.post("/api/tasks/{task_id}/cleanup/preview", response_model=PreviewResponse)
+    async def preview_cleanup(task_id: int, request: Request) -> PreviewResponse:
+        value = _runtime(request).sync.preview_cleanup(task_id)
+        return PreviewResponse(
+            task=task_response(value.task),
+            plan=plan_response(value.plan),
+            warnings=list(value.warnings),
+            companion_deletions=list(value.companion_deletions),
+        )
+
+    @app.post("/api/tasks/{task_id}/cleanup", response_model=SyncResultResponse)
+    async def cleanup_task(task_id: int, request: Request) -> SyncResultResponse:
+        runtime = _runtime(request)
+        value = await runtime.scheduler.cleanup_now(task_id)
+        if value.succeeded:
+            with suppress(ScheduleNotFoundError):
+                status_info = await runtime.scheduler.status(task_id)
+                if status_info.schedule.enabled:
+                    await runtime.scheduler.pause(task_id)
+        return SyncResultResponse(
+            task=task_response(value.task), run_id=value.run_id, status=value.status,
+            plan=plan_response(value.plan), succeeded=value.succeeded,
+        )
+
     @app.get("/api/tasks/{task_id}/logs", response_model=list[SyncRunResponse])
     async def logs(
         task_id: int, request: Request, limit: int = Query(default=50, ge=1, le=200)

@@ -749,3 +749,89 @@ async def test_action_logs_match_dry_run_semantics_for_adopt_overwrite_and_refus
     assert '<span class="action-tag action-tag-warning">覆盖更新</span>' in detail_overwritten.text
     assert "目标已存在且内容不同，已原子替换并纳入托管" in detail_overwritten.text
     assert ">executed<" not in detail_overwritten.text
+
+
+@pytest.mark.anyio
+async def test_missing_source_records_failure_and_supports_manual_cleanup(
+    api: tuple[httpx.AsyncClient, Path, Path, Path],
+) -> None:
+    client, source_root, destination, _ = api
+    show_source = source_root / "RemovedShow"
+    show_source.mkdir()
+    video = show_source / "Show [01].mp4"
+    video.write_bytes(b"video")
+
+    payload = {
+        **task_payload(show_source, destination, task_key="removed-show"),
+        "companion_cleanup_suffixes": [".nfo", "-thumb.jpg"],
+        "confirmed": True,
+    }
+    created = await client.post("/api/tasks", json=payload)
+    assert created.status_code == 201, created.text
+    task_id = created.json()["id"]
+
+    # Initial scan creates S01E01.strm; also add companion files and start schedule
+    scan_ok = await client.post(f"/api/tasks/{task_id}/scan")
+    assert scan_ok.status_code == 200
+    strm_file = destination / "S01E01.strm"
+    nfo_file = destination / "S01E01.nfo"
+    thumb_file = destination / "S01E01-thumb.jpg"
+    assert strm_file.is_file()
+    nfo_file.write_text("<episodedetails/>", encoding="utf-8")
+    thumb_file.write_bytes(b"thumb")
+    started = await client.post(
+        f"/api/tasks/{task_id}/schedule/start", json={"interval_seconds": 300}
+    )
+    assert started.status_code == 200
+
+    # Manual cleanup must be refused while source directory still exists
+    refused_cleanup = await client.post(f"/api/tasks/{task_id}/cleanup")
+    assert refused_cleanup.status_code == 400
+    assert strm_file.is_file()
+
+    # Delete the entire source directory
+    video.unlink()
+    show_source.rmdir()
+
+    # Scanning now fails safely, preserves targets, and records a failed run
+    failed_scan = await client.post(f"/api/tasks/{task_id}/scan")
+    assert failed_scan.status_code == 400
+    assert strm_file.is_file()
+    assert nfo_file.is_file()
+    logs = (await client.get(f"/api/tasks/{task_id}/logs")).json()
+    assert logs[0]["status"] == "failed"
+    assert logs[0]["error"] == "source directory does not exist"
+
+    # Web scan route redirects gracefully instead of returning raw 400 JSON
+    web_scan = await client.post(f"/tasks/{task_id}/scan", follow_redirects=False)
+    assert web_scan.status_code == 303
+
+    # Detail and preview pages show source-missing guidance with cleanup link
+    detail = await client.get(f"/tasks/{task_id}")
+    assert "源目录当前不存在" in detail.text
+    assert f'/tasks/{task_id}/cleanup' in detail.text
+    assert "为防止掉挂载误删已保留所有目标文件" in detail.text
+
+    preview_page = await client.get(f"/tasks/{task_id}/preview")
+    assert preview_page.status_code == 200
+    assert "无法执行常规 dry-run 预览" in preview_page.text
+
+    # Cleanup preview lists managed target + companion deletions without deleting yet
+    cleanup_preview = await client.get(f"/tasks/{task_id}/cleanup")
+    assert cleanup_preview.status_code == 200
+    assert "S01E01.strm" in cleanup_preview.text
+    assert "连带清理 <strong>2</strong>" in cleanup_preview.text
+    assert strm_file.is_file()
+
+    # Confirming cleanup deletes target + companion files and auto-pauses schedule
+    cleanup_post = await client.post(f"/tasks/{task_id}/cleanup", follow_redirects=False)
+    assert cleanup_post.status_code == 303
+    assert not strm_file.exists()
+    assert not nfo_file.exists()
+    assert not thumb_file.exists()
+
+    sched = (await client.get(f"/api/tasks/{task_id}/schedule")).json()
+    assert sched["enabled"] is False
+    detail_after = await client.get(f"/tasks/{task_id}")
+    assert "已清理托管目标文件，并已暂停定时调度。" in detail_after.text
+    assert "-2 连带清理" in detail_after.text

@@ -33,6 +33,7 @@ from strmsync.application.ai_assist_service import DEFAULT_NAMING_PREFERENCES_TE
 from strmsync.application.exceptions import (
     ConfirmationRequiredError,
     PasswordChangeError,
+    SyncExecutionError,
     TaskNotFoundError,
     TaskPreparationError,
     UnsafeTaskUpdateError,
@@ -52,6 +53,7 @@ from strmsync.bootstrap import ApplicationRuntime
 from strmsync.domain import OutputKind, PathMapping
 from strmsync.domain.exceptions import ConfigurationError
 from strmsync.infrastructure.filesystem import DirectoryScope, PathStatus
+from strmsync.infrastructure.filesystem.exceptions import FileSystemAdapterError
 from strmsync.infrastructure.security import (
     SESSION_COOKIE_NAME,
     SessionAuthManager,
@@ -362,6 +364,11 @@ NOTICE_MESSAGES: dict[str, tuple[str, str]] = {
     "created": ("success", "任务已创建，可立即扫描或开启定时调度。"),
     "updated": ("success", "任务配置已更新，点击「立即扫描」或等待下次调度即可应用变更。"),
     "scanned": ("success", "扫描已完成，可在下方查看最新运行记录。"),
+    "scan_failed": ("danger", "扫描失败，请查看最近同步记录中的错误原因。"),
+    "cleaned": ("success", "已清理托管目标文件。"),
+    "cleaned_paused": ("success", "已清理托管目标文件，并已暂停定时调度。"),
+    "cleanup_failed": ("danger", "清理托管文件失败，请查看最近同步记录中的错误原因。"),
+    "source_restored": ("info", "源目录当前已存在，无需手动清理，请直接点击「立即扫描」。"),
     "started": ("success", "定时调度已启动。"),
     "paused": ("info", "定时调度已暂停。"),
     "deleted": ("info", "任务记录已删除（媒体文件未受影响）。"),
@@ -1074,6 +1081,13 @@ async def update_task(task_id: int, request: Request) -> Response:
 async def task_detail(task_id: int, request: Request) -> HTMLResponse:
     runtime = _runtime(request)
     overview = runtime.overviews.get(task_id)
+    source_validation = runtime.directories.validate_source(
+        Path(overview.task.config.source_root)
+    )
+    source_missing = (
+        source_validation.status is PathStatus.INVALID
+        and source_validation.reason == "source directory does not exist"
+    )
     versioned = expand_flat_config(
         TaskDraft(
             overview.task.config,
@@ -1091,6 +1105,7 @@ async def task_detail(task_id: int, request: Request) -> HTMLResponse:
             "versions": versioned.versions,
             "history": runtime.sync.get_history(task_id),
             "sidebar_tasks": runtime.overviews.list(),
+            "source_missing": source_missing,
             "notice": notice,
         },
     )
@@ -1100,7 +1115,22 @@ async def task_detail(task_id: int, request: Request) -> HTMLResponse:
 @router.get("/tasks/{task_id}/preview", response_class=HTMLResponse)
 async def task_preview(task_id: int, request: Request) -> HTMLResponse:
     runtime = _runtime(request)
-    preview = runtime.sync.preview(task_id)
+    try:
+        preview = runtime.sync.preview(task_id)
+    except FileSystemAdapterError as error:
+        overview = runtime.overviews.get(task_id)
+        return templates.TemplateResponse(
+            request,
+            "task_preview.html",
+            {
+                "task": overview.task,
+                "plan": None,
+                "source_error": str(error),
+                "source_missing": str(error) == "source directory does not exist",
+                "managed_target_count": overview.managed_target_count,
+                "sidebar_tasks": runtime.overviews.list(),
+            },
+        )
     rendered_plan = plan_response(preview.plan)
     return templates.TemplateResponse(
         request,
@@ -1120,13 +1150,64 @@ async def task_preview(task_id: int, request: Request) -> HTMLResponse:
     )
 
 
+@router.get("/tasks/{task_id}/cleanup", response_class=HTMLResponse)
+async def task_cleanup_preview(task_id: int, request: Request) -> Response:
+    runtime = _runtime(request)
+    try:
+        preview = runtime.sync.preview_cleanup(task_id)
+    except ValueError:
+        return _redirect_with_notice(f"/tasks/{task_id}", "source_restored")
+    rendered_plan = plan_response(preview.plan)
+    return templates.TemplateResponse(
+        request,
+        "task_cleanup.html",
+        {
+            "task": preview.task,
+            "plan": rendered_plan,
+            "plan_display": _plan_display(
+                rendered_plan,
+                preview.create_target_states,
+                overwrite_existing=False,
+            ),
+            "companion_deletions": preview.companion_deletions,
+            "sidebar_tasks": runtime.overviews.list(),
+        },
+    )
+
+
+@router.post("/tasks/{task_id}/cleanup")
+async def cleanup_task_targets(task_id: int, request: Request) -> RedirectResponse:
+    runtime = _runtime(request)
+    try:
+        outcome = await runtime.scheduler.cleanup_now(task_id)
+    except ValueError:
+        return _redirect_with_notice(f"/tasks/{task_id}", "source_restored")
+    except (FileSystemAdapterError, SyncExecutionError):
+        return _redirect_with_notice(f"/tasks/{task_id}", "cleanup_failed")
+    if not outcome.succeeded:
+        return _redirect_with_notice(f"/tasks/{task_id}", "cleanup_failed")
+    paused_schedule = False
+    with suppress(ScheduleNotFoundError):
+        status_info = await runtime.scheduler.status(task_id)
+        if status_info.schedule.enabled:
+            await runtime.scheduler.pause(task_id)
+            paused_schedule = True
+    return _redirect_with_notice(
+        f"/tasks/{task_id}",
+        "cleaned_paused" if paused_schedule else "cleaned",
+    )
+
+
 @router.post("/tasks/{task_id}/scan")
 async def scan_task(task_id: int, request: Request) -> RedirectResponse:
     form = await request.form()
-    await _runtime(request).scheduler.scan_now(task_id)
-    return _redirect_with_notice(
-        _safe_return_url(form.get("next"), f"/tasks/{task_id}"), "scanned"
-    )
+    target_url = _safe_return_url(form.get("next"), f"/tasks/{task_id}")
+    try:
+        outcome = await _runtime(request).scheduler.scan_now(task_id)
+    except (FileSystemAdapterError, SyncExecutionError):
+        return _redirect_with_notice(target_url, "scan_failed")
+    notice_key = "scanned" if outcome.succeeded else "scan_failed"
+    return _redirect_with_notice(target_url, notice_key)
 
 
 @router.post("/tasks/{task_id}/schedule/start")

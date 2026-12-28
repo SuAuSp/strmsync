@@ -45,8 +45,17 @@ class FileSystemExecutor:
         overwrite_existing: bool = False,
         companion_cleanup_suffixes: tuple[str, ...] = (),
         protected_targets: frozenset[str] = frozenset(),
+        allow_missing_source: bool = False,
     ) -> ExecutionResult:
-        source_root = self._policy.require_source(Path(task.source_root))
+        needs_source = any(
+            not isinstance(action, (DeleteTarget, RemoveHistoricalVersion))
+            for action in actions
+        )
+        source_root = (
+            None
+            if allow_missing_source and not needs_source
+            else self._policy.require_source(Path(task.source_root))
+        )
         destination_validation = self._policy.validate_destination(Path(task.destination_root))
         destination_creation = None
         if destination_validation.status is PathStatus.INVALID:
@@ -103,7 +112,7 @@ class FileSystemExecutor:
         self,
         action: SyncAction,
         *,
-        source_root: Path,
+        source_root: Path | None,
         destination_root: Path,
         dry_run: bool,
         overwrite_existing: bool = False,
@@ -119,6 +128,8 @@ class FileSystemExecutor:
             if isinstance(action, DeleteTarget):
                 return self._delete(action, target, dry_run=dry_run)
 
+            if source_root is None:
+                raise DirectoryAccessError("source directory does not exist")
             source_relative_path = (
                 action.fallback_source
                 if isinstance(action, FallbackTarget)

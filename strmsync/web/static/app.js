@@ -1780,7 +1780,7 @@
   function isPjaxEligibleUrl(url) {
     if (url.origin !== window.location.origin) return false;
     const path = url.pathname;
-    return path === "/" || path === "/tasks/new" || /^\/tasks\/\d+(?:\/(?:edit|preview))?$/.test(path);
+    return path === "/" || path === "/tasks/new" || /^\/tasks\/\d+(?:\/(?:edit|preview|cleanup))?$/.test(path);
   }
 
   async function navigateTo(rawHref, { pushHistory = true, scrollTop = true } = {}) {
@@ -1883,6 +1883,9 @@
     if (curBadge && newBadge) curBadge.replaceWith(document.importNode(newBadge, true));
 
     curControls.innerHTML = newControls.innerHTML;
+    const newMissing = newDoc.querySelector("#source-missing-slot");
+    const curMissing = main.querySelector("#source-missing-slot");
+    if (curMissing && newMissing) curMissing.innerHTML = newMissing.innerHTML;
     curCols.innerHTML = newCols.innerHTML;
 
     const newTargets = newDoc.querySelector("#managed-targets");

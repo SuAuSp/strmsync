@@ -87,6 +87,9 @@ class FakeAsyncSyncService:
             self.active -= 1
             self.active_by_task[task_id] -= 1
 
+    async def cleanup_managed_targets(self, task_id: int) -> SyncOutcome:
+        return await self.scan_once(task_id)
+
 
 async def yield_until(predicate: Callable[[], bool], *, turns: int = 20) -> None:
     for _ in range(turns):

@@ -6,7 +6,7 @@ import pytest
 
 from strmsync.application import SyncRunStatus, SyncService
 from strmsync.application.exceptions import SyncExecutionError
-from strmsync.domain import CreateTarget, OutputKind
+from strmsync.domain import CreateTarget, CurrentSnapshot, OutputKind
 from strmsync.infrastructure.filesystem import (
     ActionExecution,
     ExecutionResult,
@@ -112,3 +112,26 @@ def test_failed_result_does_not_pollute_another_task(tmp_path: Path) -> None:
     assert failed_id not in store.states
     assert successful.status is SyncRunStatus.SUCCEEDED
     assert successful_id in store.states
+
+
+def test_scanner_failure_records_failed_run_without_changing_state(tmp_path: Path) -> None:
+    class FailingScanner(FakeScanner):
+        def scan(self, source_dir: Path) -> CurrentSnapshot:
+            raise RuntimeError("source directory does not exist")
+
+    store = FakeStore()
+    task_id = _stored_task(store, tmp_path)
+    service = SyncService(
+        FakeUnitOfWorkFactory(store),
+        FailingScanner(one_episode_snapshot()),
+        FakeExecutor(ExecutionResult(dry_run=False)),
+    )
+
+    with pytest.raises(RuntimeError, match="source directory does not exist"):
+        service.scan_once(task_id)
+
+    assert len(store.runs) == 1
+    recorded = next(iter(store.runs.values()))
+    assert recorded.status is SyncRunStatus.FAILED
+    assert recorded.error == "source directory does not exist"
+    assert task_id not in store.states

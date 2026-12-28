@@ -293,6 +293,7 @@ code { font-family: inherit; font-size: inherit; }
 }
 .notice-success { border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok); }
 .notice-info { border-color: color-mix(in srgb, var(--accent) 32%, var(--line)); background: var(--accent-soft); color: var(--text); }
+.notice-danger { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger); }
 .notice-close { padding: 2px 7px; border: 0; background: transparent; color: inherit; font-size: 16px; line-height: 1; }
 
 /* Shell & Sidebar */
@@ -931,6 +932,28 @@ dd { margin: 2px 0 0; font-size: 12.5px; font-weight: 550; font-variant-numeric:
 .schedule-start-form button { flex-shrink: 0; }
 .schedule-pause-form { margin: 0; }
 .schedule-pause-form button { width: 100%; }
+.source-missing-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+  border-color: var(--warn-line);
+  background: color-mix(in srgb, var(--warn-bg) 55%, var(--surface));
+}
+.source-missing-copy h2 { margin-bottom: 4px; font-size: 14.5px; color: var(--warn); }
+.source-missing-copy p { margin: 0; font-size: 12.5px; line-height: 1.5; }
+.source-missing-banner > .button-link { flex-shrink: 0; }
+.cleanup-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.cleanup-actions form { margin: 0; }
 .danger-zone {
   display: flex;
   align-items: center;
@@ -2040,6 +2063,10 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
   .schedule-start-form .interval-field { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12px; }
   .schedule-start-form .interval-field input { max-width: none; height: 36px; min-height: 36px; }
   .schedule-start-form button, .schedule-pause-form button { height: 36px; padding: 0 12px; }
+  .source-missing-banner { flex-direction: column; align-items: stretch; gap: 12px; }
+  .source-missing-banner > .button-link { width: 100%; height: 36px; }
+  .cleanup-actions { flex-direction: column; align-items: stretch; }
+  .cleanup-actions form, .cleanup-actions button, .cleanup-actions .button-link { width: 100%; height: 38px; }
   .danger-zone { flex-direction: column; align-items: stretch; gap: 12px; }
   .danger-zone .delete-form button { width: 100%; height: 36px; }
   .live-bar { display: flex; width: 100%; align-items: flex-start; margin-bottom: 12px; font-size: 12px; padding: 7px 11px; border-radius: 10px; }

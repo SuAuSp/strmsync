@@ -17,7 +17,7 @@ from strmsync.application.target_checks import (
     find_existing_companion_deletions,
     inspect_create_targets,
 )
-from strmsync.domain import build_plan
+from strmsync.domain import CurrentSnapshot, PlanSummary, build_plan
 from strmsync.infrastructure.filesystem import ExecutionResult
 
 
@@ -82,8 +82,49 @@ class SyncService:
             companion_deletions=companion_deletions,
         )
 
+    def preview_cleanup(self, task_id: int) -> SyncPreview:
+        with self._unit_of_work_factory() as unit_of_work:
+            task = unit_of_work.tasks.get(task_id)
+            if task is None:
+                raise TaskNotFoundError(f"task does not exist: {task_id}")
+            previous = unit_of_work.states.get_previous_state(task_id)
+        if Path(task.config.source_root).exists():
+            raise ValueError(
+                "source directory still exists; run a normal scan instead"
+            )
+        empty = CurrentSnapshot()
+        plan = build_plan(task.config, previous, empty)
+        companion_deletions = find_existing_companion_deletions(
+            Path(task.config.destination_root),
+            plan.actions,
+            task.companion_cleanup_suffixes,
+            protected_targets=frozenset(),
+        )
+        return SyncPreview(
+            task,
+            empty,
+            plan,
+            warnings=(),
+            create_target_states={},
+            companion_deletions=companion_deletions,
+        )
+
     def scan_once(self, task_id: int) -> SyncOutcome:
-        preview = self.preview(task_id)
+        with self._unit_of_work_factory() as unit_of_work:
+            if unit_of_work.tasks.get(task_id) is None:
+                raise TaskNotFoundError(f"task does not exist: {task_id}")
+        try:
+            preview = self.preview(task_id)
+        except Exception as error:
+            with self._unit_of_work_factory() as unit_of_work:
+                run_id = unit_of_work.runs.start(
+                    task_id,
+                    dry_run=False,
+                    summary=PlanSummary(),
+                )
+                unit_of_work.commit()
+            self._record_failure(run_id, error)
+            raise
         with self._unit_of_work_factory() as unit_of_work:
             run_id = unit_of_work.runs.start(
                 task_id,
@@ -116,6 +157,54 @@ class SyncService:
         elif preview.plan.conflicts:
             status = SyncRunStatus.CONFLICT
             execution_error = "synchronization plan contains conflicts"
+        else:
+            status = SyncRunStatus.SUCCEEDED
+            execution_error = None
+
+        with self._unit_of_work_factory() as unit_of_work:
+            if execution.succeeded:
+                unit_of_work.states.replace_state(
+                    task_id,
+                    preview.current,
+                    preview.plan.projected_state,
+                )
+            unit_of_work.runs.finish(
+                run_id,
+                status,
+                execution=execution,
+                error=execution_error,
+            )
+            unit_of_work.commit()
+        return SyncOutcome(preview.task, run_id, preview.plan, execution, status)
+
+    def cleanup_managed_targets(self, task_id: int) -> SyncOutcome:
+        preview = self.preview_cleanup(task_id)
+        with self._unit_of_work_factory() as unit_of_work:
+            run_id = unit_of_work.runs.start(
+                task_id,
+                dry_run=False,
+                summary=preview.plan.summary,
+            )
+            unit_of_work.commit()
+
+        try:
+            execution = self._executor.execute(
+                preview.task.config,
+                preview.plan.actions,
+                dry_run=False,
+                create_destination=False,
+                overwrite_existing=False,
+                companion_cleanup_suffixes=preview.task.companion_cleanup_suffixes,
+                protected_targets=frozenset(),
+                allow_missing_source=True,
+            )
+        except Exception as error:
+            self._record_failure(run_id, error)
+            raise SyncExecutionError(str(error)) from error
+
+        if not execution.succeeded:
+            status = SyncRunStatus.FAILED
+            execution_error = _summarize_execution_errors(execution)
         else:
             status = SyncRunStatus.SUCCEEDED
             execution_error = None

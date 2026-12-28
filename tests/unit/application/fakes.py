@@ -303,6 +303,7 @@ class FakeExecutor:
         overwrite_existing: bool = False,
         companion_cleanup_suffixes: tuple[str, ...] = (),
         protected_targets: frozenset[str] = frozenset(),
+        allow_missing_source: bool = False,
     ) -> ExecutionResult:
         self.calls += 1
         if self.error is not None:

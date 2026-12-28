@@ -214,8 +214,38 @@ def _resolve_priorities(
             )
             continue
 
+        winner_ref = winners[0]
+        seen_paths: set[str] = set()
+        deduped: list[_Candidate] = []
+        # Keep the highest-priority match for each source file and include lower-priority
+        # rules targeting the same path with identical output_kind and episode as fallbacks.
+        for candidate in sorted(
+            candidates,
+            key=lambda item: (
+                -item.rule.priority,
+                item.rule.rule_key,
+                item.source.relative_path,
+            ),
+        ):
+            if (
+                candidate.rule.output_kind is not winner_ref.rule.output_kind
+                or candidate.episode != winner_ref.episode
+            ):
+                continue
+            if candidate.source.relative_path in seen_paths:
+                continue
+            seen_paths.add(candidate.source.relative_path)
+            deduped.append(candidate)
+
         resolved[target_path] = tuple(
-            sorted(winners, key=lambda candidate: candidate.source.relative_path)
+            sorted(
+                deduped,
+                key=lambda candidate: (
+                    candidate.rule.priority,
+                    candidate.rule.rule_key,
+                    candidate.source.relative_path,
+                ),
+            )
         )
 
     return resolved, ignored, conflicts
@@ -269,20 +299,26 @@ def _plan_existing_target(
             None,
         )
 
-    rule = candidates[0].rule
     candidate_by_path = {
         candidate.source.relative_path: candidate for candidate in candidates
     }
     previous_by_path = {
         version.source_relative_path: version for version in previous.versions
     }
-    retained_paths = [
-        version.source_relative_path
-        for version in previous.versions
-        if version.source_relative_path in candidate_by_path
-    ]
-    new_paths = sorted(set(candidate_by_path) - set(previous_by_path))
-    version_paths = retained_paths + new_paths
+    previous_order = {
+        version.source_relative_path: index for index, version in enumerate(previous.versions)
+    }
+    # Order versions by rule priority ascending; within the same priority keep existing
+    # history order first and append newly discovered sources deterministically.
+    version_paths = sorted(
+        candidate_by_path,
+        key=lambda path: (
+            candidate_by_path[path].rule.priority,
+            0 if path in previous_order else 1,
+            previous_order.get(path, 0),
+            path,
+        ),
+    )
     removed_paths = [
         version.source_relative_path
         for version in previous.versions
@@ -300,6 +336,7 @@ def _plan_existing_target(
         for path in version_paths
     )
     active_source = version_paths[-1]
+    rule = candidate_by_path[active_source].rule
     desired_content = _render_content(task, rule, active_source)
     projected = ManagedTarget(
         target_relative_path=previous.target_relative_path,
@@ -314,7 +351,7 @@ def _plan_existing_target(
     actions: list[SyncAction] = []
     ignored: list[IgnoredSource] = []
     if active_source != previous.active_source:
-        if previous.active_source in removed_paths and not new_paths:
+        if previous.active_source in removed_paths and active_source in previous_by_path:
             actions.append(
                 FallbackTarget(
                     episode=projected.episode,
@@ -391,13 +428,15 @@ def _plan_existing_target(
         isinstance(action, (UpdateTarget, FallbackTarget)) for action in actions
     )
     if not has_target_action:
+        highest_priority = rule.priority
         ignored.extend(
             IgnoredSource(
                 relative_path=candidate.source.relative_path,
-                rule_key=rule.rule_key,
+                rule_key=candidate.rule.rule_key,
                 reason=IgnoreReason.UNCHANGED,
             )
             for candidate in candidates
+            if candidate.rule.priority == highest_priority
         )
 
     return actions, ignored, projected
@@ -474,9 +513,15 @@ def build_plan(
             continue
 
         if candidates:
-            selected = candidates[0]
+            selected = candidates[-1]
+            rule_keys_in_task = {rule.rule_key for rule in task.rules}
+            cross_rule_allowed = (
+                previous_target.rule_key in rule_keys_in_task
+                and selected.rule.output_kind is previous_target.output_kind
+                and selected.episode == previous_target.episode
+            )
             if (
-                selected.rule.rule_key != previous_target.rule_key
+                (selected.rule.rule_key != previous_target.rule_key and not cross_rule_allowed)
                 or selected.rule.output_kind is not previous_target.output_kind
                 or selected.episode != previous_target.episode
             ):

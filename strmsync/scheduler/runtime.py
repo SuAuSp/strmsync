@@ -40,5 +40,11 @@ class ThreadedSyncService:
             await asyncio.sleep(0.01)
         return future.result()
 
+    async def cleanup_managed_targets(self, task_id: int) -> SyncOutcome:
+        future = self._executor.submit(self._service.cleanup_managed_targets, task_id)
+        while not future.done():
+            await asyncio.sleep(0.01)
+        return future.result()
+
     def close(self) -> None:
         self._executor.shutdown(wait=True, cancel_futures=True)

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% set has_sidebar = true %}
+{% block title %}清理托管文件 · {{ task.config.task_key }} · StrmSync{% endblock %}
+{% block sidebar %}{% with current_task_id=task.id %}{% include "task_sidebar.html" %}{% endwith %}{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <a class="back-link" href="/tasks/{{ task.id }}">← 返回任务详情</a>
+    <h1>{{ task.config.task_key }} · 清理托管文件</h1>
+  </div>
+</div>
+<section class="panel">
+  <p class="warning preview-warning" role="status">源目录当前不存在，请先确认不是网盘/存储临时取消挂载。确认清理后将删除下方列出的托管目标文件{% if companion_deletions %}及伴随文件{% endif %}，并自动暂停该任务的定时调度。</p>
+  {% if plan.actions %}
+  {% include "plan_details.html" %}
+  <div class="cleanup-actions">
+    <form method="post" action="/tasks/{{ task.id }}/cleanup" data-confirm="确认永久删除目标目录中的这 {{ plan.summary.delete_count }} 个托管文件{% if companion_deletions %}及 {{ companion_deletions|length }} 个伴随文件{% endif %}？请确保不是临时取消挂载。" data-busy="清理中…">
+      <button type="submit" class="danger-button">确认清理托管文件</button>
+    </form>
+    <a class="button-link" href="/tasks/{{ task.id }}">取消并返回</a>
+  </div>
+  {% else %}
+  <p class="preview-empty">当前没有需要清理的托管文件。</p>
+  <p class="muted">托管记录已为空，可返回任务详情或直接删除此任务。</p>
+  <div class="cleanup-actions">
+    <a class="button-link" href="/tasks/{{ task.id }}">返回任务详情</a>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
