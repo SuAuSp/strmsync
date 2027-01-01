@@ -35,6 +35,8 @@ services:
     restart: unless-stopped
     environment:
       TZ: Asia/Shanghai
+      PUID: "1000"
+      PGID: "1000"
       STRMSYNC_DATABASE_PATH: /app/data/strmsync.sqlite3
       # 允许访问的源目录 / 目标目录白名单（多个路径用英文逗号分隔）
       STRMSYNC_SOURCE_ROOTS: /media/downloads
@@ -71,6 +73,8 @@ docker compose logs -f strmsync
 | `STRMSYNC_SOURCE_ROOTS` | 允许作为任务源目录的根目录白名单（英文逗号分隔） | 必填（未使用 YAML 时） |
 | `STRMSYNC_DESTINATION_ROOTS` | 允许作为任务目标目录的根目录白名单（英文逗号分隔） | 必填（未使用 YAML 时） |
 | `STRMSYNC_DATABASE_PATH` | SQLite 数据库文件路径 | `./data/strmsync.sqlite3` |
+| `PUID` / `PGID` | Docker 容器内运行进程的 UID / GID（启动时自动修正数据目录属主并降权为非 root 运行） | `1000` / `1000` |
+| `STRMSYNC_FORWARDED_ALLOW_IPS` | 信任的反向代理 IP/网段（用于解析 `X-Forwarded-For` 与 HTTPS `X-Forwarded-Proto`，切勿设为 `*`） | `127.0.0.1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16` |
 | `STRMSYNC_SETTINGS` | 可选：指定 YAML 配置文件路径（见 [settings.example.yaml](settings.example.yaml)） | 未设置 |
 | `STRMSYNC_AUTH_ENABLED` | 是否开启内置管理员登录认证（`true` / `false`） | `false` |
 | `STRMSYNC_AUTH_USERNAME` | 初始管理员用户名 | `admin` |

@@ -7,10 +7,11 @@ services:
     #   dockerfile: Dockerfile
     container_name: strmsync
     restart: unless-stopped
-    # 镜像默认以 UID/GID 1000 (strmsync) 非 root 身份运行；如宿主机目录属主不同，可通过 .env 指定 PUID / PGID 对齐权限：
-    # user: "${PUID:-1000}:${PGID:-1000}"
     environment:
       TZ: Asia/Shanghai
+      # 运行进程的 UID / GID（启动时自动修正 /app/data 属主后降权运行；按宿主机媒体目录属主调整）
+      PUID: "1000"
+      PGID: "1000"
       # 数据文件路径（默认 /app/data/strmsync.sqlite3，一般无需修改）
       STRMSYNC_DATABASE_PATH: /app/data/strmsync.sqlite3
       # 允许的源目录 / 目标目录白名单（多个目录用英文逗号分隔）
