@@ -107,3 +107,18 @@ class AuthService:
             )
             unit_of_work.commit()
             return updated, password
+
+    def rotate_session_secret(self) -> AdminAccount | None:
+        """Rotate the stored session secret so all previously issued tokens become invalid."""
+        with self._unit_of_work_factory() as unit_of_work:
+            existing = unit_of_work.admin_accounts.get()
+            if existing is None:
+                return None
+            updated = unit_of_work.admin_accounts.save(
+                username=existing.username,
+                password_hash=existing.password_hash,
+                session_secret=secrets.token_hex(32),
+                must_change_password=existing.must_change_password,
+            )
+            unit_of_work.commit()
+            return updated

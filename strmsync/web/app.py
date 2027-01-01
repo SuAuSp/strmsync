@@ -32,7 +32,11 @@ from strmsync.infrastructure.config import (
 )
 from strmsync.infrastructure.filesystem import DirectoryScope
 from strmsync.infrastructure.filesystem.exceptions import FileSystemAdapterError
-from strmsync.infrastructure.security import SESSION_COOKIE_NAME, SessionAuthManager
+from strmsync.infrastructure.security import (
+    SESSION_COOKIE_NAME,
+    SessionAuthManager,
+    is_same_origin_request,
+)
 from strmsync.scheduler.exceptions import ScheduleNotFoundError, SchedulerError
 from strmsync.web.mappers import (
     plan_response,
@@ -78,6 +82,19 @@ from strmsync.web.schemas import (
 
 RuntimeFactory = Callable[[AppSettings], ApplicationRuntime]
 auth_logger = logging.getLogger("strmsync.auth")
+web_logger = logging.getLogger("strmsync.web")
+_UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
 
 
 def _log_initial_admin_credentials(username: str, password: str) -> None:
@@ -143,7 +160,13 @@ def create_app(
                     must_change_password=boot.account.must_change_password,
                     mutable=True,
                 )
+        else:
+            auth_logger.warning(
+                "StrmSync 正在无认证模式下运行；若通过公网或反向代理访问，"
+                "请务必启用 STRMSYNC_AUTH_ENABLED=true。"
+            )
         app.state.auth = auth_manager
+        app.state.active_sse_streams = 0
         try:
             await runtime.scheduler.restore()
             yield
@@ -158,6 +181,7 @@ def create_app(
     )
     app.state.preview_key = token_bytes(32)
     app.state.auth = None
+    app.state.active_sse_streams = 0
     app.mount(
         "/static",
         StaticFiles(directory=Path(__file__).with_name("static")),
@@ -170,6 +194,23 @@ def create_app(
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
+        if request.method in _UNSAFE_METHODS and not is_same_origin_request(
+            request.headers, request.headers.get("host")
+        ):
+            accept = request.headers.get("accept", "")
+            if request.url.path.startswith("/api/") or "application/json" in accept:
+                return _error(
+                    "csrf_rejected",
+                    "cross-origin request rejected",
+                    status.HTTP_403_FORBIDDEN,
+                )
+            return render_error_page(
+                request,
+                status_code=status.HTTP_403_FORBIDDEN,
+                title="请求来源不受信任",
+                message="已拦截跨站或跨子域提交请求，请刷新页面后重试。",
+            )
+
         auth = cast(SessionAuthManager | None, getattr(request.app.state, "auth", None))
         if auth is None:
             request.state.auth_user = None
@@ -219,6 +260,22 @@ def create_app(
             target = f"{target}?{request.url.query}"
         login_url = f"/login?next={quote(target, safe='/?=&')}" if target != "/" else "/login"
         return RedirectResponse(login_url, status_code=status.HTTP_303_SEE_OTHER)
+
+    @app.middleware("http")
+    async def apply_security_headers(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+        )
+        if request.url.path not in {"/docs", "/redoc"}:
+            response.headers.setdefault("Content-Security-Policy", _CSP_HEADER)
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError) -> JSONResponse:
@@ -278,29 +335,32 @@ def create_app(
 
     @app.exception_handler(ApplicationError)
     @app.exception_handler(SchedulerError)
-    async def service_error(_request: Request, error: Exception) -> JSONResponse:
-        return _error("service_error", str(error), status.HTTP_500_INTERNAL_SERVER_ERROR)
+    async def service_error(request: Request, error: Exception) -> JSONResponse:
+        web_logger.exception("Unhandled service error on %s %s", request.method, request.url.path)
+        return _error(
+            "service_error", "internal server error", status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/api/tasks", response_model=list[TaskResponse])
-    async def list_tasks(request: Request) -> list[TaskResponse]:
+    def list_tasks(request: Request) -> list[TaskResponse]:
         return [task_response(item) for item in _runtime(request).tasks.list_tasks()]
 
     @app.get("/api/tasks/{task_id}", response_model=TaskResponse)
-    async def get_task(task_id: int, request: Request) -> TaskResponse:
+    def get_task(task_id: int, request: Request) -> TaskResponse:
         return task_response(_runtime(request).tasks.get_task(task_id))
 
     @app.post("/api/tasks/prepare", response_model=PreparationResponse)
-    async def prepare_task(
+    def prepare_task(
         payload: TaskDraftRequest, request: Request
     ) -> PreparationResponse:
         return preparation_response(_runtime(request).tasks.prepare_create(to_draft(payload)))
 
     @app.post("/api/tasks", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
-    async def create_task(payload: TaskMutationRequest, request: Request) -> TaskResponse:
+    def create_task(payload: TaskMutationRequest, request: Request) -> TaskResponse:
         task = _runtime(request).tasks.create_task(
             to_draft(payload),
             confirmed=payload.confirmed,
@@ -309,14 +369,14 @@ def create_app(
         return task_response(task)
 
     @app.post("/api/tasks/{task_id}/prepare-update", response_model=PreparationResponse)
-    async def prepare_update(
+    def prepare_update(
         task_id: int, payload: TaskDraftRequest, request: Request
     ) -> PreparationResponse:
         value = _runtime(request).tasks.prepare_update(task_id, to_draft(payload))
         return preparation_response(value)
 
     @app.put("/api/tasks/{task_id}", response_model=TaskResponse)
-    async def update_task(
+    def update_task(
         task_id: int, payload: TaskMutationRequest, request: Request
     ) -> TaskResponse:
         task = _runtime(request).tasks.update_task(
@@ -335,7 +395,7 @@ def create_app(
         runtime.tasks.delete_task(task_id)
 
     @app.get("/api/directories", response_model=list[DirectoryEntryResponse])
-    async def browse_directories(
+    def browse_directories(
         request: Request, scope: DirectoryScope, path: str | None = Query(default=None)
     ) -> list[DirectoryEntryResponse]:
         service = _runtime(request).directories
@@ -349,7 +409,7 @@ def create_app(
         ]
 
     @app.post("/api/directories/validate", response_model=PathValidationResponse)
-    async def validate_directory(
+    def validate_directory(
         payload: DirectoryValidationRequest, request: Request
     ) -> PathValidationResponse:
         service = _runtime(request).directories
@@ -361,14 +421,14 @@ def create_app(
         return validation_response(value)
 
     @app.post("/api/rules/test", response_model=RuleTestResponse)
-    async def test_rule(payload: RuleTestRequest, request: Request) -> RuleTestResponse:
+    def test_rule(payload: RuleTestRequest, request: Request) -> RuleTestResponse:
         result = _runtime(request).rules.test(
             payload.pattern, payload.filename, episode_offset=payload.episode_offset
         )
         return RuleTestResponse(matched=result.matched, episode=result.episode, error=result.error)
 
     @app.post("/api/tasks/{task_id}/preview", response_model=PreviewResponse)
-    async def preview(task_id: int, request: Request) -> PreviewResponse:
+    def preview(task_id: int, request: Request) -> PreviewResponse:
         value = _runtime(request).sync.preview(task_id)
         return PreviewResponse(
             task=task_response(value.task),
@@ -386,7 +446,7 @@ def create_app(
         )
 
     @app.post("/api/tasks/{task_id}/cleanup/preview", response_model=PreviewResponse)
-    async def preview_cleanup(task_id: int, request: Request) -> PreviewResponse:
+    def preview_cleanup(task_id: int, request: Request) -> PreviewResponse:
         value = _runtime(request).sync.preview_cleanup(task_id)
         return PreviewResponse(
             task=task_response(value.task),
@@ -410,7 +470,7 @@ def create_app(
         )
 
     @app.get("/api/tasks/{task_id}/logs", response_model=list[SyncRunResponse])
-    async def logs(
+    def logs(
         task_id: int, request: Request, limit: int = Query(default=50, ge=1, le=200)
     ) -> list[SyncRunResponse]:
         values = _runtime(request).sync.get_history(task_id, limit=limit)
@@ -435,7 +495,7 @@ def create_app(
         return schedule_response(await _runtime(request).scheduler.status(task_id))
 
     @app.get("/api/ai/status", response_model=AIStatusResponse)
-    async def ai_status(request: Request) -> AIStatusResponse:
+    def ai_status(request: Request) -> AIStatusResponse:
         ai = _runtime(request).ai_assist
         return AIStatusResponse(
             ai_enabled=ai.ai_enabled,
@@ -446,19 +506,19 @@ def create_app(
         )
 
     @app.put("/api/ai/preferences", response_model=AIPreferencesResponse)
-    async def update_ai_preferences(
+    def update_ai_preferences(
         payload: AIPreferencesRequest, request: Request
     ) -> AIPreferencesResponse:
         saved = _runtime(request).ai_assist.save_preferences(payload.naming_preferences)
         return AIPreferencesResponse(naming_preferences=saved.naming_preferences)
 
     @app.post("/api/ai/summarize-preferences", response_model=AIPreferencesResponse)
-    async def summarize_ai_preferences(request: Request) -> AIPreferencesResponse:
+    def summarize_ai_preferences(request: Request) -> AIPreferencesResponse:
         summary = _runtime(request).ai_assist.summarize_preferences()
         return AIPreferencesResponse(naming_preferences=summary)
 
     @app.post("/api/ai/suggest-task", response_model=AISuggestTaskResponse)
-    async def suggest_task(
+    def suggest_task(
         payload: AISuggestTaskRequest, request: Request
     ) -> AISuggestTaskResponse:
         ai = _runtime(request).ai_assist

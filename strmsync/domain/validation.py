@@ -6,6 +6,131 @@ from pathlib import PurePosixPath, PureWindowsPath
 from strmsync.domain.exceptions import ConfigurationError
 from strmsync.domain.models import CurrentSnapshot, PreviousState, TaskConfig
 
+MAX_PATTERN_LENGTH = 512
+MAX_FILENAME_LENGTH = 512
+MAX_TEMPLATE_LENGTH = 256
+MAX_RENDERED_TARGET_LENGTH = 512
+_MAX_FORMAT_WIDTH = 10
+_PERCENT_TOKEN_RE = re.compile(r"%(%|([-+#0 ]*)(\d*)(?:\.(\d*))?([a-zA-Z*]))")
+
+
+def _has_nested_quantifier(pattern: str) -> bool:
+    """Detect groups containing unbounded quantifiers that are themselves repeated."""
+    stack: list[bool] = []
+    in_char_class = False
+    escaped = False
+    index = 0
+    length = len(pattern)
+    while index < length:
+        char = pattern[index]
+        if escaped:
+            escaped = False
+            index += 1
+            continue
+        if char == "\\":
+            escaped = True
+            index += 1
+            continue
+        if in_char_class:
+            if char == "]":
+                in_char_class = False
+            index += 1
+            continue
+        if char == "[":
+            in_char_class = True
+            index += 1
+            continue
+        if char == "(":
+            stack.append(False)
+            index += 1
+            continue
+        if char == ")":
+            group_had_quantifier = stack.pop() if stack else False
+            next_index = index + 1
+            repeated_outer = False
+            if next_index < length:
+                nxt = pattern[next_index]
+                if nxt in {"+", "*"}:
+                    repeated_outer = True
+                elif nxt == "{":
+                    end_brace = pattern.find("}", next_index + 1)
+                    if end_brace != -1:
+                        body = pattern[next_index + 1 : end_brace]
+                        if "," in body or (body.isdigit() and int(body) > 1):
+                            repeated_outer = True
+            if group_had_quantifier and repeated_outer:
+                return True
+            if stack and (group_had_quantifier or repeated_outer):
+                stack[-1] = True
+            index += 1
+            continue
+        if char in {"+", "*"}:
+            if stack:
+                stack[-1] = True
+            index += 1
+            continue
+        if char == "{":
+            end_brace = pattern.find("}", index + 1)
+            if end_brace != -1:
+                body = pattern[index + 1 : end_brace]
+                if "," in body and stack:
+                    stack[-1] = True
+                index = end_brace + 1
+                continue
+        index += 1
+    return False
+
+
+def validate_regex_pattern(pattern: str) -> str | None:
+    """Validate pattern length, safety against nested quantifiers, and single capture group."""
+    if len(pattern) > MAX_PATTERN_LENGTH:
+        return f"source_pattern must not exceed {MAX_PATTERN_LENGTH} characters"
+    if "\x00" in pattern:
+        return "source_pattern must not contain null bytes"
+    if _has_nested_quantifier(pattern):
+        return "source_pattern contains unsafe nested quantifiers"
+    try:
+        compiled = re.compile(pattern)
+    except re.error as error:
+        return f"invalid source_pattern: {error}"
+    if compiled.groups != 1:
+        return "source_pattern must contain exactly one capture group"
+    return None
+
+
+def validate_destination_template(template: str) -> str | None:
+    """Ensure destination_template uses only safe, bounded integer '%' formatting."""
+    if len(template) > MAX_TEMPLATE_LENGTH:
+        return f"destination_template must not exceed {MAX_TEMPLATE_LENGTH} characters"
+    if any(ch in template for ch in ("\x00", "\r", "\n")):
+        return "destination_template contains forbidden control characters"
+    placeholder_count = 0
+    cursor = 0
+    while cursor < len(template):
+        pct = template.find("%", cursor)
+        if pct == -1:
+            break
+        match = _PERCENT_TOKEN_RE.match(template, pct)
+        if match is None:
+            return "invalid destination_template format specifier"
+        if match.group(1) == "%":
+            cursor = match.end()
+            continue
+        width_str = match.group(3)
+        prec_str = match.group(4) or ""
+        conv = match.group(5)
+        if conv not in {"d", "i", "u", "x", "X", "o"}:
+            return f"unsupported destination_template specifier '%{conv}'"
+        if width_str and int(width_str) > _MAX_FORMAT_WIDTH:
+            return f"destination_template width exceeds maximum ({_MAX_FORMAT_WIDTH})"
+        if prec_str and int(prec_str) > _MAX_FORMAT_WIDTH:
+            return f"destination_template precision exceeds maximum ({_MAX_FORMAT_WIDTH})"
+        placeholder_count += 1
+        cursor = match.end()
+    if placeholder_count != 1:
+        return "destination_template must contain exactly one integer placeholder"
+    return None
+
 
 def _has_parent_reference(value: str) -> bool:
     return ".." in PurePosixPath(value).parts or ".." in PureWindowsPath(value).parts
@@ -18,14 +143,19 @@ def _is_absolute_path(value: str) -> bool:
     by path mappings and media servers; Windows drive and UNC spellings are
     valid so the same configuration works on a Windows host.
     """
-    if not value or _has_parent_reference(value):
+    if not value or any(ch in value for ch in ("\x00", "\r", "\n")) or _has_parent_reference(value):
         return False
     return PurePosixPath(value).is_absolute() or PureWindowsPath(value).is_absolute()
 
 
 def is_safe_relative_path(value: str) -> bool:
     """Return whether a path is non-empty, relative, and cannot escape its root."""
-    if not value or value == "." or _has_parent_reference(value):
+    if (
+        not value
+        or value == "."
+        or any(ch in value for ch in ("\x00", "\r", "\n"))
+        or _has_parent_reference(value)
+    ):
         return False
     windows = PureWindowsPath(value)
     if windows.drive:
@@ -70,25 +200,33 @@ def validate_task(task: TaskConfig) -> None:
                 f"version {effective_version!r} rules must share destination_template "
                 "and priority"
             )
-        try:
-            compiled = re.compile(rule.source_pattern)
-        except re.error as error:
-            errors.append(f"{label} has an invalid source_pattern: {error}")
-        else:
-            if compiled.groups != 1:
-                errors.append(f"{label} source_pattern must contain exactly one capture group")
+        pattern_error = validate_regex_pattern(rule.source_pattern)
+        if pattern_error is not None:
+            errors.append(f"{label} {pattern_error}")
 
-        if not rule.target_suffix.startswith(".") or "/" in rule.target_suffix:
-            errors.append(f"{label} target_suffix must start with '.' and contain no '/'")
+        if (
+            not rule.target_suffix.startswith(".")
+            or "/" in rule.target_suffix
+            or "\\" in rule.target_suffix
+            or ".." in rule.target_suffix
+            or any(ch in rule.target_suffix for ch in ("\x00", "\r", "\n"))
+        ):
+            errors.append(f"{label} target_suffix must start with '.' and contain no '/' or '\\'")
 
-        try:
-            rendered = rule.destination_template % task.first_episode
-        except (TypeError, ValueError) as error:
-            errors.append(f"{label} has an invalid destination_template: {error}")
+        template_error = validate_destination_template(rule.destination_template)
+        if template_error is not None:
+            errors.append(f"{label} has an invalid destination_template: {template_error}")
         else:
-            target = rendered + rule.target_suffix
-            if not is_safe_relative_path(target):
-                errors.append(f"{label} destination_template must produce a safe relative path")
+            try:
+                rendered = rule.destination_template % task.first_episode
+            except (TypeError, ValueError) as error:
+                errors.append(f"{label} has an invalid destination_template: {error}")
+            else:
+                target = rendered + rule.target_suffix
+                if len(target) > MAX_RENDERED_TARGET_LENGTH or not is_safe_relative_path(target):
+                    errors.append(
+                        f"{label} destination_template must produce a safe relative path"
+                    )
 
     mapping_prefixes = [
         mapping.source_prefix.rstrip("/") or "/" for mapping in task.path_mappings

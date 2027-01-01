@@ -18,6 +18,7 @@ from strmsync.infrastructure.security import (
     SessionAuthManager,
     generate_temporary_password,
     hash_password,
+    is_same_origin_request,
     is_valid_password_hash,
     safe_next_path,
     verify_password,
@@ -238,3 +239,73 @@ def test_cli_reset_password_and_enabled_mode_settings(
     assert exit_code == 0
     output = capsys.readouterr().out
     assert "temporary password:" in output
+
+
+def test_rate_limiter_enforces_global_cap_and_bounded_memory() -> None:
+    clock = [100.0]
+    limiter = LoginRateLimiter(
+        max_attempts=5,
+        window_seconds=60,
+        monotonic=lambda: clock[0],
+        max_tracked_keys=10,
+        global_max_attempts=12,
+        global_window_seconds=60,
+    )
+    for i in range(12):
+        limiter.record_failure(f"198.51.100.{i}")
+    assert len(limiter._failures) <= 10
+    # Even a brand new client key is locked once global cap is reached.
+    assert limiter.retry_after("203.0.113.99") > 0
+
+    clock[0] += 61.0
+    assert limiter.retry_after("203.0.113.99") == 0
+
+
+def test_session_token_revocation_invalidates_logged_out_token() -> None:
+    now = [1_000_000.0]
+    manager = SessionAuthManager(
+        username="admin",
+        password_hash=hash_password("pass-one"),
+        session_secret="fixed-secret",
+        session_ttl_seconds=600,
+        wall_clock=lambda: now[0],
+    )
+    token = manager.create_token()
+    assert manager.authenticate(token) == "admin"
+    manager.revoke_token(token)
+    assert manager.authenticate(token) is None
+
+
+@pytest.mark.parametrize(
+    ("headers", "host", "expected"),
+    [
+        ({}, "strmsync.example.com", True),
+        (
+            {"origin": "https://strmsync.example.com", "sec-fetch-site": "same-origin"},
+            "strmsync.example.com",
+            True,
+        ),
+        (
+            {"origin": "https://strmsync.example.com:443"},
+            "strmsync.example.com",
+            True,
+        ),
+        (
+            {"sec-fetch-site": "cross-site", "origin": "https://evil.example"},
+            "strmsync.example.com",
+            False,
+        ),
+        (
+            {"sec-fetch-site": "same-site", "origin": "https://other.example.com"},
+            "strmsync.example.com",
+            False,
+        ),
+        ({"origin": "null"}, "strmsync.example.com", False),
+        ({"referer": "https://evil.example/form"}, "strmsync.example.com", False),
+        ({"referer": "https://strmsync.example.com/tasks/1"}, "strmsync.example.com", True),
+    ],
+)
+def test_is_same_origin_request_blocks_csrf_and_subdomain_attacks(
+    headers: dict[str, str], host: str, expected: bool
+) -> None:
+    assert is_same_origin_request(headers, host) is expected

@@ -2001,10 +2001,8 @@
     }
     const textarea = document.createElement("textarea");
     textarea.value = text;
+    textarea.className = "clipboard-sink";
     textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    textarea.style.pointerEvents = "none";
     document.body.append(textarea);
     textarea.select();
     let ok = false;

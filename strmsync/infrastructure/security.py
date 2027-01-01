@@ -9,7 +9,7 @@ import json
 import secrets
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -130,14 +130,69 @@ def safe_next_path(raw: str | None, default: str = "/") -> str:
     return candidate
 
 
+def _normalize_host(host: str, *, scheme: str = "") -> str:
+    cleaned = host.strip().lower()
+    if scheme == "https" and cleaned.endswith(":443"):
+        return cleaned[:-4]
+    if scheme == "http" and cleaned.endswith(":80"):
+        return cleaned[:-3]
+    return cleaned
+
+
+def is_same_origin_request(
+    headers: Mapping[str, str],
+    request_host: str | None,
+) -> bool:
+    """Validate Fetch Metadata and Origin/Referer headers for state-changing requests.
+
+    Browser-initiated cross-site and sibling-subdomain (``same-site``) requests always
+    send ``Sec-Fetch-Site`` and/or ``Origin`` and are rejected when they do not strictly
+    match the current origin. Non-browser API clients that omit all three headers are
+    still permitted.
+    """
+    fetch_site = (headers.get("sec-fetch-site") or "").strip().lower()
+    if fetch_site and fetch_site not in {"same-origin", "none"}:
+        return False
+
+    origin = (headers.get("origin") or "").strip()
+    referer = (headers.get("referer") or "").strip()
+    if not origin and not referer:
+        return True
+
+    expected_host = (request_host or "").strip().lower()
+    if not expected_host:
+        return False
+
+    if origin:
+        if origin.lower() == "null":
+            return False
+        parsed = urlsplit(origin)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return False
+        return _normalize_host(parsed.netloc, scheme=parsed.scheme) == _normalize_host(
+            expected_host, scheme=parsed.scheme
+        )
+
+    parsed_ref = urlsplit(referer)
+    if parsed_ref.scheme not in {"http", "https"} or not parsed_ref.netloc:
+        return False
+    return _normalize_host(parsed_ref.netloc, scheme=parsed_ref.scheme) == _normalize_host(
+        expected_host, scheme=parsed_ref.scheme
+    )
+
+
 @dataclass(slots=True)
 class LoginRateLimiter:
-    """Sliding-window brute-force limiter keyed by client identifier."""
+    """Bounded sliding-window brute-force limiter with per-client and global caps."""
 
     max_attempts: int = 5
     window_seconds: int = 300
     monotonic: Callable[[], float] = time.monotonic
+    max_tracked_keys: int = 1024
+    global_max_attempts: int = 30
+    global_window_seconds: int = 300
     _failures: dict[str, deque[float]] = field(default_factory=dict, init=False, repr=False)
+    _global_failures: deque[float] = field(default_factory=deque, init=False, repr=False)
 
     def _prune(self, key: str, now: float) -> deque[float]:
         bucket = self._failures.get(key)
@@ -150,18 +205,49 @@ class LoginRateLimiter:
             self._failures.pop(key, None)
         return bucket
 
+    def _prune_global(self, now: float) -> None:
+        cutoff = now - self.global_window_seconds
+        while self._global_failures and self._global_failures[0] <= cutoff:
+            self._global_failures.popleft()
+
+    def _enforce_capacity(self, now: float) -> None:
+        if len(self._failures) < self.max_tracked_keys:
+            return
+        cutoff = now - self.window_seconds
+        expired = [
+            k for k, bucket in self._failures.items() if not bucket or bucket[-1] <= cutoff
+        ]
+        for k in expired:
+            self._failures.pop(k, None)
+        while len(self._failures) >= self.max_tracked_keys:
+            oldest_key = next(iter(self._failures))
+            self._failures.pop(oldest_key, None)
+
     def retry_after(self, key: str) -> int:
-        """Return remaining lockout seconds for ``key``, or 0 if allowed."""
+        """Return remaining lockout seconds for ``key`` or global cap, or 0 if allowed."""
         now = self.monotonic()
+        self._prune_global(now)
+        global_remaining = 0
+        if len(self._global_failures) >= self.global_max_attempts:
+            global_remaining = max(
+                1, int(self.global_window_seconds - (now - self._global_failures[0])) + 1
+            )
         bucket = self._prune(key, now)
-        if len(bucket) < self.max_attempts:
-            return 0
-        remaining = int(self.window_seconds - (now - bucket[0])) + 1
-        return max(1, remaining)
+        key_remaining = 0
+        if len(bucket) >= self.max_attempts:
+            key_remaining = max(1, int(self.window_seconds - (now - bucket[0])) + 1)
+        return max(key_remaining, global_remaining)
 
     def record_failure(self, key: str) -> None:
         now = self.monotonic()
+        self._prune_global(now)
+        self._global_failures.append(now)
         bucket = self._prune(key, now)
+        if key not in self._failures:
+            self._enforce_capacity(now)
+        else:
+            # Refresh insertion order so recently active keys are not evicted first.
+            self._failures.pop(key, None)
         bucket.append(now)
         self._failures[key] = bucket
 
@@ -171,6 +257,8 @@ class LoginRateLimiter:
 
 class SessionAuthManager:
     """Issue and verify HMAC-signed stateless session tokens for one admin account."""
+
+    _MAX_REVOKED_TOKENS = 512
 
     def __init__(
         self,
@@ -198,6 +286,7 @@ class SessionAuthManager:
         self._password_hash = ""
         self.must_change_password = False
         self._signing_key = b""
+        self._revoked_tokens: dict[str, int] = {}
         self.update_credentials(
             username=username,
             password_hash=password_hash,
@@ -229,6 +318,34 @@ class SessionAuthManager:
         self._signing_key = hashlib.sha256(
             raw_secret + b"\x00" + password_hash.encode("utf-8")
         ).digest()
+        self._revoked_tokens.clear()
+
+    def _prune_revoked(self, now: int) -> None:
+        expired = [digest for digest, exp in self._revoked_tokens.items() if exp <= now]
+        for digest in expired:
+            self._revoked_tokens.pop(digest, None)
+
+    def revoke_token(self, token: str | None) -> None:
+        """Immediately revoke a single session token until its natural expiration."""
+        if not token or "." not in token:
+            return
+        now = int(self._wall_clock())
+        self._prune_revoked(now)
+        encoded, _ = token.rsplit(".", 1)
+        expires_at = now + self.session_ttl_seconds
+        try:
+            data = json.loads(_b64decode(encoded).decode("utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("exp"), int):
+                expires_at = data["exp"]
+        except (ValueError, UnicodeDecodeError):
+            pass
+        if expires_at <= now:
+            return
+        if len(self._revoked_tokens) >= self._MAX_REVOKED_TOKENS:
+            oldest = next(iter(self._revoked_tokens))
+            self._revoked_tokens.pop(oldest, None)
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        self._revoked_tokens[digest] = expires_at
 
     def verify_credentials(self, username: str, password: str) -> bool:
         user_ok = hmac.compare_digest(username.encode("utf-8"), self.username.encode("utf-8"))
@@ -253,6 +370,11 @@ class SessionAuthManager:
         expected_sig = hmac.digest(self._signing_key, encoded.encode("ascii"), "sha256").hex()
         if not hmac.compare_digest(provided_sig.encode("ascii"), expected_sig.encode("ascii")):
             return None
+        now = int(self._wall_clock())
+        self._prune_revoked(now)
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        if digest in self._revoked_tokens:
+            return None
         try:
             data = json.loads(_b64decode(encoded).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -263,7 +385,7 @@ class SessionAuthManager:
         expires_at = data.get("exp")
         if not isinstance(user, str) or not isinstance(expires_at, int):
             return None
-        if expires_at <= int(self._wall_clock()):
+        if expires_at <= now:
             return None
         if not hmac.compare_digest(user.encode("utf-8"), self.username.encode("utf-8")):
             return None

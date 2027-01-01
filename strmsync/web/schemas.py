@@ -140,8 +140,8 @@ class DirectoryValidationRequest(ApiModel):
 
 
 class RuleTestRequest(ApiModel):
-    pattern: str
-    filename: str
+    pattern: str = Field(max_length=512)
+    filename: str = Field(max_length=512)
     episode_offset: int = 0
 
 
@@ -152,7 +152,7 @@ class RuleTestResponse(ApiModel):
 
 
 class ScheduleStartRequest(ApiModel):
-    interval_seconds: int = Field(ge=1)
+    interval_seconds: int = Field(ge=1, le=86400 * 30)
 
 
 class ScheduleResponse(ApiModel):
@@ -222,9 +222,9 @@ class AIPreferencesResponse(ApiModel):
 
 
 class AISuggestTaskRequest(ApiModel):
-    source_root: str = Field(min_length=1)
-    destination_root: str | None = None
-    user_hint: str = ""
+    source_root: str = Field(min_length=1, max_length=1024)
+    destination_root: str | None = Field(default=None, max_length=1024)
+    user_hint: str = Field(default="", max_length=1000)
     tmdb_id: int | None = None
 
 

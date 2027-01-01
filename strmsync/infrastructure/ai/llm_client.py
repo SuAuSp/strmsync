@@ -17,6 +17,15 @@ class AIProviderError(RuntimeError):
 
 
 _FENCE_PATTERN = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+_SECRET_REDACTION_PATTERN = re.compile(
+    r"(?:Bearer\s+[A-Za-z0-9._\-]+|sk-[A-Za-z0-9_\-]{8,}|api_key=[^&\s\"']+)",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_error_detail(text: str) -> str:
+    cleaned = _SECRET_REDACTION_PATTERN.sub("[REDACTED]", text)
+    return cleaned[:240].strip()
 
 
 def _extract_json_object(text: str) -> dict[str, Any]:
@@ -93,14 +102,14 @@ class OpenAICompatibleClient:
                 "模型 API 请求超时，请稍后重试或调大 STRMSYNC_AI_TIMEOUT。"
             ) from error
         except httpx.HTTPError as error:
-            raise AIProviderError(f"模型 API 网络请求失败：{error}") from error
+            raise AIProviderError(f"模型 API 网络请求失败（{type(error).__name__}）。") from error
 
         if response.status_code == 401:
             raise AIProviderError("模型 API Key 无效（401），请检查 STRMSYNC_AI_API_KEY。")
         if response.status_code == 429:
             raise AIProviderError("模型 API 触发限流或额度不足（429），请稍后重试。")
         if response.status_code >= 400:
-            detail = response.text[:240].strip()
+            detail = _sanitize_error_detail(response.text)
             raise AIProviderError(f"模型 API 返回错误 {response.status_code}：{detail}")
 
         try:

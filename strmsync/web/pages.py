@@ -66,6 +66,9 @@ from strmsync.web.schemas import PlanResponse
 router = APIRouter(include_in_schema=False)
 STATIC_DIR = Path(__file__).with_name("static")
 templates = Jinja2Templates(directory=Path(__file__).with_name("templates"))
+_AUTH_SEMAPHORE = asyncio.Semaphore(4)
+_MAX_SSE_STREAMS = 20
+_MAX_SCHEDULE_INTERVAL_SECONDS = 86400 * 30
 
 
 def _static_version(filename: str) -> str:
@@ -718,7 +721,9 @@ async def login_submit(request: Request) -> Response:
         response.headers["Retry-After"] = str(retry_after)
         return response
 
-    if not auth.verify_credentials(username, password):
+    async with _AUTH_SEMAPHORE:
+        credentials_ok = await asyncio.to_thread(auth.verify_credentials, username, password)
+    if not credentials_ok:
         auth.rate_limiter.record_failure(client_key)
         return templates.TemplateResponse(
             request,
@@ -787,12 +792,14 @@ async def change_password_submit(request: Request) -> Response:
     new_password = str(form.get("new_password", ""))
     confirm_password = str(form.get("confirm_password", ""))
     try:
-        updated = _runtime(request).auth.change_password(
-            current_password=current_password,
-            new_password=new_password,
-            confirm_password=confirm_password,
-            new_username=username,
-        )
+        async with _AUTH_SEMAPHORE:
+            updated = await asyncio.to_thread(
+                _runtime(request).auth.change_password,
+                current_password=current_password,
+                new_password=new_password,
+                confirm_password=confirm_password,
+                new_username=username,
+            )
     except PasswordChangeError as error:
         return templates.TemplateResponse(
             request,
@@ -829,13 +836,24 @@ async def logout(request: Request) -> RedirectResponse:
     auth = _auth_manager(request)
     if auth is None:
         return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
+    current_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    auth.revoke_token(current_cookie)
+    if auth.mutable:
+        updated = await asyncio.to_thread(_runtime(request).auth.rotate_session_secret)
+        if updated is not None:
+            auth.update_credentials(
+                username=updated.username,
+                password_hash=updated.password_hash,
+                session_secret=updated.session_secret,
+                must_change_password=updated.must_change_password,
+            )
     response = _redirect_with_notice("/login", "logged_out")
     response.delete_cookie(SESSION_COOKIE_NAME, path="/")
     return response
 
 
 @router.get("/", response_class=HTMLResponse)
-async def dashboard(request: Request) -> HTMLResponse:
+def dashboard(request: Request) -> HTMLResponse:
     overviews = _runtime(request).overviews.list()
     running_count = sum(
         1 for item in overviews if item.schedule is not None and item.schedule.enabled
@@ -867,14 +885,14 @@ async def dashboard(request: Request) -> HTMLResponse:
 
 
 @router.get("/tasks/new", response_class=HTMLResponse)
-async def new_task(request: Request) -> HTMLResponse:
+def new_task(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request, "task_form.html", _form_context(request, _new_draft())
     )
 
 
 @router.get("/tasks/{task_id}/edit", response_class=HTMLResponse)
-async def edit_task(task_id: int, request: Request) -> HTMLResponse:
+def edit_task(task_id: int, request: Request) -> HTMLResponse:
     task = _runtime(request).tasks.get_task(task_id)
     draft = expand_flat_config(
         TaskDraft(
@@ -1078,7 +1096,7 @@ async def update_task(task_id: int, request: Request) -> Response:
 
 
 @router.get("/tasks/{task_id}", response_class=HTMLResponse)
-async def task_detail(task_id: int, request: Request) -> HTMLResponse:
+def task_detail(task_id: int, request: Request) -> HTMLResponse:
     runtime = _runtime(request)
     overview = runtime.overviews.get(task_id)
     source_validation = runtime.directories.validate_source(
@@ -1113,7 +1131,7 @@ async def task_detail(task_id: int, request: Request) -> HTMLResponse:
 
 
 @router.get("/tasks/{task_id}/preview", response_class=HTMLResponse)
-async def task_preview(task_id: int, request: Request) -> HTMLResponse:
+def task_preview(task_id: int, request: Request) -> HTMLResponse:
     runtime = _runtime(request)
     try:
         preview = runtime.sync.preview(task_id)
@@ -1151,7 +1169,7 @@ async def task_preview(task_id: int, request: Request) -> HTMLResponse:
 
 
 @router.get("/tasks/{task_id}/cleanup", response_class=HTMLResponse)
-async def task_cleanup_preview(task_id: int, request: Request) -> Response:
+def task_cleanup_preview(task_id: int, request: Request) -> Response:
     runtime = _runtime(request)
     try:
         preview = runtime.sync.preview_cleanup(task_id)
@@ -1213,7 +1231,9 @@ async def scan_task(task_id: int, request: Request) -> RedirectResponse:
 @router.post("/tasks/{task_id}/schedule/start")
 async def start_task(task_id: int, request: Request) -> RedirectResponse:
     form = await request.form()
-    interval_seconds = int(str(form.get("interval_seconds", 300)))
+    interval_seconds = _parse_int(form.get("interval_seconds"), "同步间隔", default=300)
+    if interval_seconds < 1 or interval_seconds > _MAX_SCHEDULE_INTERVAL_SECONDS:
+        raise ValueError(f"interval_seconds must be between 1 and {_MAX_SCHEDULE_INTERVAL_SECONDS}")
     await _runtime(request).scheduler.start(task_id, interval_seconds)
     return _redirect_with_notice(
         _safe_return_url(form.get("next"), f"/tasks/{task_id}"), "started"
@@ -1239,76 +1259,89 @@ async def delete_task(task_id: int, request: Request) -> RedirectResponse:
 
 
 @router.get("/tasks/{task_id}/events")
-async def task_events(task_id: int, request: Request) -> StreamingResponse:
+async def task_events(task_id: int, request: Request) -> Response:
     runtime = _runtime(request)
-    runtime.tasks.get_task(task_id)
+    await asyncio.to_thread(runtime.tasks.get_task, task_id)
+
+    active = int(getattr(request.app.state, "active_sse_streams", 0))
+    if active >= _MAX_SSE_STREAMS:
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={"code": "too_many_streams", "message": "too many active event streams"},
+        )
+    request.app.state.active_sse_streams = active + 1
 
     async def events() -> AsyncIterator[str]:
-        previous_status = ""
-        previous_history = None
-        previous_targets = None
-        history_template = templates.env.get_template("run_history.html")
-        targets_template = templates.env.get_template("managed_targets.html")
-        heartbeat = 0
-        while not await request.is_disconnected():
-            try:
-                overview = runtime.overviews.get(task_id)
-                history = runtime.sync.get_history(task_id)
-            except TaskNotFoundError:
-                yield "event: removed\ndata: {}\n\n"
-                return
-            next_run_iso = (
-                _iso_utc(overview.schedule.next_run_at)
-                if overview.schedule
-                and overview.schedule.enabled
-                and overview.schedule.next_run_at
-                else None
-            )
-            latest_started_iso = (
-                _iso_utc(overview.latest_run.started_at)
-                if overview.latest_run
-                else None
-            )
-            status_payload = json.dumps(
-                {
-                    "enabled": bool(
-                        overview.schedule and overview.schedule.enabled
-                    ),
-                    "latest_run_id": (
-                        overview.latest_run.id if overview.latest_run else None
-                    ),
-                    "latest_status": (
-                        overview.latest_run.status.value
-                        if overview.latest_run
-                        else None
-                    ),
-                    "latest_started_at": latest_started_iso,
-                    "managed_target_count": overview.managed_target_count,
-                    "interval_seconds": (
-                        overview.schedule.interval_seconds
-                        if overview.schedule
-                        else None
-                    ),
-                    "next_run_at": next_run_iso,
-                }
-            )
-            if status_payload != previous_status:
-                yield f"event: task\ndata: {status_payload}\n\n"
-                previous_status = status_payload
-            if history != previous_history:
-                markup = history_template.render(history=history)
-                yield f"event: history\ndata: {json.dumps(markup)}\n\n"
-                previous_history = history
-            if overview.managed_targets != previous_targets:
-                targets_markup = targets_template.render(
-                    managed_targets=overview.managed_targets
+        try:
+            previous_status = ""
+            previous_history = None
+            previous_targets = None
+            history_template = templates.env.get_template("run_history.html")
+            targets_template = templates.env.get_template("managed_targets.html")
+            heartbeat = 0
+            while not await request.is_disconnected():
+                try:
+                    overview, history = await asyncio.to_thread(
+                        lambda: (runtime.overviews.get(task_id), runtime.sync.get_history(task_id))
+                    )
+                except TaskNotFoundError:
+                    yield "event: removed\ndata: {}\n\n"
+                    return
+                next_run_iso = (
+                    _iso_utc(overview.schedule.next_run_at)
+                    if overview.schedule
+                    and overview.schedule.enabled
+                    and overview.schedule.next_run_at
+                    else None
                 )
-                yield f"event: targets\ndata: {json.dumps(targets_markup)}\n\n"
-                previous_targets = overview.managed_targets
-            if heartbeat % 10 == 0:
-                yield ": keepalive\n\n"
-            heartbeat += 1
-            await asyncio.sleep(2)
+                latest_started_iso = (
+                    _iso_utc(overview.latest_run.started_at)
+                    if overview.latest_run
+                    else None
+                )
+                status_payload = json.dumps(
+                    {
+                        "enabled": bool(
+                            overview.schedule and overview.schedule.enabled
+                        ),
+                        "latest_run_id": (
+                            overview.latest_run.id if overview.latest_run else None
+                        ),
+                        "latest_status": (
+                            overview.latest_run.status.value
+                            if overview.latest_run
+                            else None
+                        ),
+                        "latest_started_at": latest_started_iso,
+                        "managed_target_count": overview.managed_target_count,
+                        "interval_seconds": (
+                            overview.schedule.interval_seconds
+                            if overview.schedule
+                            else None
+                        ),
+                        "next_run_at": next_run_iso,
+                    }
+                )
+                if status_payload != previous_status:
+                    yield f"event: task\ndata: {status_payload}\n\n"
+                    previous_status = status_payload
+                if history != previous_history:
+                    markup = history_template.render(history=history)
+                    yield f"event: history\ndata: {json.dumps(markup)}\n\n"
+                    previous_history = history
+                if overview.managed_targets != previous_targets:
+                    targets_markup = targets_template.render(
+                        managed_targets=overview.managed_targets
+                    )
+                    yield f"event: targets\ndata: {json.dumps(targets_markup)}\n\n"
+                    previous_targets = overview.managed_targets
+                if heartbeat % 10 == 0:
+                    yield ": keepalive\n\n"
+                heartbeat += 1
+                await asyncio.sleep(2)
+        finally:
+            current = int(getattr(request.app.state, "active_sse_streams", 1))
+            request.app.state.active_sse_streams = max(0, current - 1)
 
     return StreamingResponse(
         events(),

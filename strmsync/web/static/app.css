@@ -2217,3 +2217,9 @@ dialog::backdrop { background: rgba(9, 9, 11, 0.55); backdrop-filter: blur(3px);
 @media (max-width: 440px) {
   .toolbar-controls { width: min(286px, calc(100% - 24px)); }
 }
+
+.clipboard-sink {
+  position: fixed;
+  opacity: 0;
+  pointer-events: none;
+}

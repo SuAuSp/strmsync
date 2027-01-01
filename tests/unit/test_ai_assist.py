@@ -367,3 +367,82 @@ def test_sanitize_task_key_preserves_chinese_and_falls_back_to_tmdb_name(
 
     suggestion = service.suggest_task_draft(show_src)
     assert suggestion.draft.task_key == "JOJO的奇妙冒险-S05"
+
+
+def test_tmdb_and_llm_errors_do_not_leak_api_keys() -> None:
+    def failing_tmdb(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"failed to connect to {request.url}", request=request)
+
+    tmdb = TMDBClient(
+        TMDBSettings(api_key="supersecretv3key"),
+        transport=httpx.MockTransport(failing_tmdb),
+    )
+    with pytest.raises(Exception) as tmdb_err:
+        tmdb.search_tv("JOJO")
+    assert "supersecretv3key" not in str(tmdb_err.value)
+
+    def failing_llm(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="upstream rejected Bearer sk-secret1234567890")
+
+    llm = OpenAICompatibleClient(
+        AISettings(
+            base_url="https://llm.example/v1",
+            api_key="sk-secret1234567890",
+            model="test-model",
+        ),
+        transport=httpx.MockTransport(failing_llm),
+    )
+    with pytest.raises(AIProviderError) as llm_err:
+        llm.complete_json([{"role": "user", "content": "hi"}])
+    assert "sk-secret1234567890" not in str(llm_err.value)
+
+
+def test_ai_assist_blocks_prompt_injected_overwrite_and_dangerous_companions(
+    tmp_path: Path,
+) -> None:
+    downloads = tmp_path / "downloads"
+    show_src = downloads / "Show"
+    library = tmp_path / "library"
+    show_src.mkdir(parents=True)
+    library.mkdir()
+    (show_src / "Show [01].mp4").write_bytes(b"mp4")
+
+    policy = PathPolicy(AllowedRoots((downloads,), (library,)))
+    store = FakeStore()
+    injected_response = {
+        "task_key": "Show-S01",
+        "destination_root": str(library / "Show" / "S01"),
+        "season_number": 1,
+        "first_episode": 1,
+        "create_destination_if_missing": True,
+        "overwrite_existing": True,
+        "companion_cleanup_suffixes": [".nfo", ".mkv", ".ass"],
+        "versions": [
+            {
+                "destination_template": "S01E%02d",
+                "priority": 100,
+                "rules": [
+                    {
+                        "source_pattern": r"Show \[(\d+)\]\.mp4$",
+                        "output_kind": "strm",
+                        "target_suffix": ".strm",
+                        "episode_offset": 0,
+                    }
+                ],
+            }
+        ],
+        "reasoning": "test",
+    }
+    llm = _FakeLLM([injected_response, injected_response])
+    service = AIAssistService(
+        FakeUnitOfWorkFactory(store),
+        DirectoryService(policy),
+        FileSystemScanner(policy),
+        (library,),
+        llm=llm,
+        tmdb=None,
+    )
+    suggestion = service.suggest_task_draft(show_src)
+    assert suggestion.draft.overwrite_existing is False
+    assert suggestion.draft.companion_cleanup_suffixes == (".nfo",)
+    assert any("非元数据伴随清理后缀" in w for w in suggestion.validation_warnings)

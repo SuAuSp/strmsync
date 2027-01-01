@@ -240,3 +240,68 @@ async def test_first_run_random_password_logged_once_and_forces_password_change(
             )
             assert login2.status_code == 303
             assert login2.headers["location"] == "/"
+
+
+@pytest.mark.anyio
+async def test_logout_revokes_session_token_against_replay(
+    protected_client: httpx.AsyncClient,
+) -> None:
+    login = await protected_client.post(
+        "/login",
+        data={"username": "admin", "password": "correct-horse-battery"},
+        follow_redirects=False,
+    )
+    assert login.status_code == 303
+    stolen_cookie = protected_client.cookies[SESSION_COOKIE_NAME]
+
+    logout = await protected_client.post("/logout", follow_redirects=False)
+    assert logout.status_code == 303
+
+    # Replaying the pre-logout session token must be rejected immediately.
+    replay = await protected_client.get(
+        "/api/tasks",
+        headers={"Cookie": f"{SESSION_COOKIE_NAME}={stolen_cookie}"},
+    )
+    assert replay.status_code == 401
+
+
+@pytest.mark.anyio
+async def test_csrf_same_origin_enforcement_and_security_headers(
+    protected_client: httpx.AsyncClient,
+) -> None:
+    resp = await protected_client.get("/login")
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert resp.headers["x-frame-options"] == "DENY"
+    assert resp.headers["referrer-policy"] == "same-origin"
+    csp = resp.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in csp
+    assert "script-src 'self'" in csp
+    assert "unsafe-inline" not in csp
+
+    cross_site_api = await protected_client.post(
+        "/api/tasks",
+        json={},
+        headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+    )
+    assert cross_site_api.status_code == 403
+    assert cross_site_api.json()["code"] == "csrf_rejected"
+
+    sibling_subdomain_form = await protected_client.post(
+        "/logout",
+        headers={
+            "Origin": "http://other.testserver",
+            "Sec-Fetch-Site": "same-site",
+            "Accept": "text/html",
+        },
+        follow_redirects=False,
+    )
+    assert sibling_subdomain_form.status_code == 403
+    assert "请求来源不受信任" in sibling_subdomain_form.text
+
+    same_origin_login = await protected_client.post(
+        "/login",
+        data={"username": "admin", "password": "correct-horse-battery"},
+        headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"},
+        follow_redirects=False,
+    )
+    assert same_origin_login.status_code == 303

@@ -79,8 +79,10 @@ class TMDBClient:
                 transport=self._transport,
             ) as client:
                 response = client.get(url, params=query, headers=headers)
+        except httpx.TimeoutException as error:
+            raise TMDBError("TMDB 请求超时，请稍后重试。") from error
         except httpx.HTTPError as error:
-            raise TMDBError(f"TMDB 请求失败：{error}") from error
+            raise TMDBError(f"TMDB 网络请求失败（{type(error).__name__}）。") from error
         if response.status_code == 401:
             raise TMDBError("TMDB API Key / Read Access Token 无效（401）。")
         if response.status_code >= 400:

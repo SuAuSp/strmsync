@@ -1,7 +1,8 @@
 """SQLite engine and transaction helpers."""
 
+import os
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -11,10 +12,28 @@ from sqlalchemy.orm import Session, sessionmaker
 SessionFactory = sessionmaker[Session]
 
 
+def _harden_sqlite_permissions(database_path: Path) -> None:
+    """Restrict SQLite database files to owner-only access on POSIX hosts."""
+    if os.name == "nt":
+        return
+    for candidate in (
+        database_path,
+        database_path.with_name(f"{database_path.name}-wal"),
+        database_path.with_name(f"{database_path.name}-shm"),
+    ):
+        if candidate.exists():
+            with suppress(OSError):
+                candidate.chmod(0o600)
+
+
 def create_sqlite_engine(path: Path, *, echo: bool = False) -> Engine:
     """Create a SQLite engine with the project's safety and concurrency settings."""
     database_path = path.expanduser().resolve(strict=False)
+    created_parent = not database_path.parent.exists()
     database_path.parent.mkdir(parents=True, exist_ok=True)
+    if created_parent and os.name != "nt":
+        with suppress(OSError):
+            database_path.parent.chmod(0o700)
     engine = create_engine(f"sqlite+pysqlite:///{database_path}", echo=echo)
 
     @event.listens_for(engine, "connect")
@@ -26,6 +45,7 @@ def create_sqlite_engine(path: Path, *, echo: bool = False) -> Engine:
             cursor.execute("PRAGMA journal_mode=WAL")
         finally:
             cursor.close()
+        _harden_sqlite_permissions(database_path)
 
     return engine
 

@@ -186,3 +186,17 @@ def test_windows_backslash_roots_render_posix_strm_content() -> None:
     )
 
     assert map_media_path(task, "Show [01].mp4") == "/videos/show/Show [01].mp4"
+
+
+def test_dangerous_template_width_and_redos_pattern_are_rejected() -> None:
+    huge_width_rule = make_rule(destination_template="S01E%999999999d")
+    with pytest.raises(ConfigurationError, match="width exceeds maximum"):
+        build_plan(make_task(rules=(huge_width_rule,)), PreviousState(), CurrentSnapshot())
+
+    redos_rule = make_rule(source_pattern=r"(a+)+(\d+)\.mp4$")
+    with pytest.raises(ConfigurationError, match="unsafe nested quantifiers"):
+        build_plan(make_task(rules=(redos_rule,)), PreviousState(), CurrentSnapshot())
+
+    backslash_suffix = make_rule(target_suffix=r".strm\evil")
+    with pytest.raises(ConfigurationError, match="target_suffix"):
+        build_plan(make_task(rules=(backslash_suffix,)), PreviousState(), CurrentSnapshot())

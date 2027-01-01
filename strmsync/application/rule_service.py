@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass
 
+from strmsync.domain.validation import MAX_FILENAME_LENGTH, validate_regex_pattern
+
 
 @dataclass(frozen=True, slots=True)
 class RuleTestResult:
@@ -13,14 +15,18 @@ class RuleTestResult:
 
 class RuleService:
     def test(self, pattern: str, filename: str, *, episode_offset: int = 0) -> RuleTestResult:
-        try:
-            compiled = re.compile(pattern)
-        except re.error as error:
-            return RuleTestResult(False, error=f"invalid regular expression: {error}")
-        if compiled.groups != 1:
+        if len(filename) > MAX_FILENAME_LENGTH:
             return RuleTestResult(
-                False, error="source_pattern must contain exactly one capture group"
+                False, error=f"filename must not exceed {MAX_FILENAME_LENGTH} characters"
             )
+        pattern_error = validate_regex_pattern(pattern)
+        if pattern_error is not None:
+            if pattern_error.startswith("invalid source_pattern: "):
+                pattern_error = pattern_error.replace(
+                    "invalid source_pattern: ", "invalid regular expression: ", 1
+                )
+            return RuleTestResult(False, error=pattern_error)
+        compiled = re.compile(pattern)
         match = compiled.match(filename)
         if match is None:
             return RuleTestResult(False)
