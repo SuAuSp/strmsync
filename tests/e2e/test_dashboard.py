@@ -424,7 +424,20 @@ def test_pjax_navigation_and_async_actions_avoid_full_page_reload(
     page = browser.new_page(viewport={"width": 1280, "height": 850})
     try:
         page.goto(url)
-        page.evaluate("window.__noReloadToken = 'alive'")
+        page.evaluate(
+            """() => {
+                window.__noReloadToken = 'alive';
+                window.__pushLog = [];
+                const origPush = history.pushState.bind(history);
+                history.pushState = (state, unused, nextUrl) => {
+                    window.__pushLog.push({
+                        titleBeforePush: document.title,
+                        nextUrl: String(nextUrl),
+                    });
+                    return origPush(state, unused, nextUrl);
+                };
+            }"""
+        )
 
         # Dashboard search + in-place start/pause/scan without reload
         page.locator("#task-search").fill("S01")
@@ -444,6 +457,11 @@ def test_pjax_navigation_and_async_actions_avoid_full_page_reload(
         card.locator("h2 a").click()
         expect(page).to_have_url(f"{url}/tasks/{first_id}")
         expect(page.locator("h1")).to_have_text("无刷新任务-S01")
+        assert page.title() == "无刷新任务-S01 · StrmSync"
+        assert page.evaluate("window.__pushLog.at(-1)") == {
+            "titleBeforePush": "StrmSync",
+            "nextUrl": f"/tasks/{first_id}",
+        }
         assert page.evaluate("window.__noReloadToken") == "alive"
 
         # Keep reference to sidebar DOM node to prove sidebar is preserved on task switch
@@ -484,6 +502,11 @@ def test_pjax_navigation_and_async_actions_avoid_full_page_reload(
         page.locator(f'.sidebar-task[href="/tasks/{second_id}"]').click()
         expect(page).to_have_url(f"{url}/tasks/{second_id}")
         expect(page.locator("h1")).to_have_text("无刷新任务-S02")
+        assert page.title() == "无刷新任务-S02 · StrmSync"
+        assert page.evaluate("window.__pushLog.at(-1)") == {
+            "titleBeforePush": "无刷新任务-S01 · StrmSync",
+            "nextUrl": f"/tasks/{second_id}",
+        }
         assert page.evaluate("window.__noReloadToken") == "alive"
         assert page.evaluate("document.querySelector('aside.sidebar') === window.__sidebarNode")
 
@@ -491,6 +514,7 @@ def test_pjax_navigation_and_async_actions_avoid_full_page_reload(
         page.go_back()
         expect(page).to_have_url(f"{url}/tasks/{first_id}")
         expect(page.locator("h1")).to_have_text("无刷新任务-S01")
+        assert page.title() == "无刷新任务-S01 · StrmSync"
         assert page.evaluate("window.__noReloadToken") == "alive"
 
         # Desktop sidebar stays fixed below topbar and scrolls independently of detail content

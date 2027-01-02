@@ -1825,12 +1825,12 @@
       }
 
       cleanupPage();
-      document.title = newDoc.title || document.title;
-      const sidebarPreserved = syncSidebarFromDoc(newDoc);
-      currentMain.innerHTML = newMain.innerHTML;
       if (pushHistory) {
         history.pushState({ pjax: true }, "", finalUrl.pathname + finalUrl.search + finalUrl.hash);
       }
+      document.title = newDoc.title || document.title;
+      const sidebarPreserved = syncSidebarFromDoc(newDoc);
+      currentMain.innerHTML = newMain.innerHTML;
       initPage({ skipSidebar: sidebarPreserved });
       if (scrollTop) window.scrollTo(0, 0);
     } catch (error) {
@@ -1946,6 +1946,13 @@
         const curMain = document.querySelector("main");
         if (newMain && curMain) {
           cleanupPage();
+          if (finalUrl.href !== window.location.href) {
+            history.replaceState(
+              { pjax: true },
+              "",
+              finalUrl.pathname + finalUrl.search + finalUrl.hash,
+            );
+          }
           document.title = newDoc.title || document.title;
           const sidebarPreserved = syncSidebarFromDoc(newDoc);
           curMain.innerHTML = newMain.innerHTML;
